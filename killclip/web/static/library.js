@@ -144,6 +144,12 @@ export async function screenLibrary(ctx) {
       ctx.q("#d-player").disabled = noFeed;
       ctx.q("#d-player").value = noFeed ? "" : playerFor(g?.game);
       ctx.q("#d-player-note").textContent = noFeed ? "Not used: GTA moments are found by sound" : "From Settings; this recording only";
+      // a greyed-out option can still be the selected one (the folder picked it): never start a job that
+      // is sure to fail, say what is missing instead
+      const blocked = g?.needs_sound && !sound;
+      ctx.q("#d-go").disabled = blocked;
+      ctx.q("#d-msg").textContent = blocked
+        ? "GTA finds moments by sound, which needs torch, and it is not installed here: run .venv/bin/pip install 'killclip[sound]', then reload this page." : "";
     };
     syncPlayer();
     ctx.q("#d-game").onchange = syncPlayer;
