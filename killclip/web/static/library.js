@@ -134,7 +134,8 @@ export async function screenLibrary(ctx) {
         <div class="field" style="flex:0 1 220px"><label for="d-player">Player name</label>
           <input id="d-player" value="${esc(playerFor(pick))}">
           <span class="small dim" id="d-player-note">From Settings; this recording only</span></div>
-        <label class="check" style="flex:0 1 180px"><input id="d-ocr" type="checkbox" checked> Read victim names</label>
+        <label class="check" style="flex:0 1 180px" id="d-ocr-wrap"><input id="d-ocr" type="checkbox" checked> Read victim names</label>
+        <label class="check" style="flex:0 1 220px" id="d-subs-wrap" hidden><input id="d-subs" type="checkbox" checked> Conversations from the game's subtitles</label>
         <div class="toolbar"><button type="button" class="quiet" id="d-cancel">Cancel</button>
           <button type="button" class="primary" id="d-go">Start detect</button></div>
       </div>
@@ -144,7 +145,9 @@ export async function screenLibrary(ctx) {
       const noFeed = g?.detector === "gta";
       ctx.q("#d-player").disabled = noFeed;
       ctx.q("#d-player").value = noFeed ? "" : playerFor(g?.game);
-      ctx.q("#d-player-note").textContent = noFeed ? "Not used: GTA moments are found by sound" : "From Settings; this recording only";
+      ctx.q("#d-player-note").textContent = noFeed ? "Not used: GTA moments come from sound and subtitles" : "From Settings; this recording only";
+      ctx.q("#d-ocr-wrap").hidden = noFeed;           // victim names are a kill-feed thing
+      ctx.q("#d-subs-wrap").hidden = !noFeed;
       // a greyed-out option can still be the selected one (the folder picked it): never start a job that
       // is sure to fail, say what is missing instead
       const blocked = g?.needs_sound && !sound;
@@ -163,7 +166,8 @@ export async function screenLibrary(ctx) {
         let pid = r.project?.id;
         if (pid) await ctx.api.put(`/api/projects/${encodeURIComponent(pid)}`, { game, player });
         else pid = (await ctx.api.post("/api/projects", { video: r.path, game, player })).id;
-        await ctx.api.post("/api/jobs", { kind: "detect", project: pid, args: { no_ocr: !ctx.q("#d-ocr").checked } });
+        await ctx.api.post("/api/jobs", { kind: "detect", project: pid,
+          args: { no_ocr: !ctx.q("#d-ocr").checked, no_subtitles: !ctx.q("#d-subs").checked } });
         toast({ title: "Detect started", detail: r.name, actions: [{ label: "Jobs", href: "#/jobs" }] });
         await refreshState();
         data = await ctx.api.get("/api/library");

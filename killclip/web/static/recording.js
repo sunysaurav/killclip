@@ -109,8 +109,11 @@ export async function screenRecording(ctx, pid) {
 
   function card(m) {
     const kills = `${m.kills} kill${m.kills === 1 ? "" : "s"}`;
-    const label = m.merged ? `${m.members.length} moments · ${kills}`
+    const talk = m.lines?.length ? `${m.lines.length} line${m.lines.length === 1 ? "" : "s"}` : "";
+    const label = m.merged ? `${m.members.length} moments · ${talk || kills}`
+      : m.kind === "dialogue" ? [m.labels.join(" + "), talk].join(" · ")
       : m.labels?.length ? m.labels.join(", ") : `${kills}${m.victims?.length ? " · " + m.victims.join(", ") : ""}`;
+    const said = m.quote ? `<div class="small quote">“${esc(m.quote)}”</div>` : "";
     const clip = clipFor(m);
     const trimOf = (id, part) => `#/p/${encodeURIComponent(pid)}/m/${encodeURIComponent(id)}${part ? "?part=1" : ""}`;
     const join = m.merged && m.merge_mode === "join";
@@ -130,6 +133,7 @@ export async function screenRecording(ctx, pid) {
         ${m.merged ? `<span class="pill accent mergedpill">Merged</span>` : ""}</div>
       <div class="meta">
         <div class="toolbar" style="gap:8px"><b class="mono">${fmt.time(m.start)}${m.merged ? ` to ${fmt.time(m.end)}` : ""}</b><span class="pill">${esc(label)}</span></div>
+        ${said}
         ${how}
         ${clip ? `<div class="small ell" style="color:var(--good)">Cut · <a class="mono" href="#/exports?path=${encodeURIComponent(clip.path)}">${esc(clip.name)}</a></div>` : ""}
         <div class="acts">

@@ -133,11 +133,19 @@ The tracker assumes a constant tempo, which suits montage music: tempo from the 
 Marvel Rivals and Battlefield print the event on screen. GTA never does: its HUD shows *state* (a
 wanted level, a mission banner), not events. So `--game gta` listens instead. An AudioSet sound
 tagger scores every second for gunfire, explosions, crashes, sirens and screams, and the peaks
-become the moments. Audio only, so no video is decoded: a 7-minute recording is read in 4 seconds,
-an hour in well under a minute.
+become the moments (an hour of audio in well under a minute).
+
+Sound alone misses most of what makes a GTA clip worth posting: conversations, cutscenes, a
+passer-by insulting you. So detection also reads the game's own subtitles across the whole
+recording (one sample a second, eight at a time: about 5.5 minutes an hour of 4K), drops OCR junk
+and HUD text, and turns every conversation into a moment whose in and out sit on whole lines
+(`killclip/dialogue.py`). Gunfire during an argument joins the argument; a shout during a chase joins
+the chase. On a 55-minute recording this found 43 conversations where sound alone found none in the
+twelve minutes of cutscenes. The subtitles are kept as `subtitles.srt` beside a UI project.
+`"dialogue": false` in the config turns it off.
 
 ```sh
-killclip --game gta detect session.webm --out events.json   # moments from the audio
+killclip --game gta detect session.webm --out events.json   # moments from the audio and the subtitles
 killclip --game gta cut --events events.json               # one clip per moment, in GTA 6/Kill clips/
 ```
 

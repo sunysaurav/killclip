@@ -207,6 +207,10 @@ def _row(group, edits):
         "keep": e.get("keep", True), "title": e.get("title", ""),
         "members": [x.get("id") for x in group], "merged": merged,
         "kill_times": sorted(t for o in own for t in o["kill_times"]),
+        # a conversation's subtitle lines, and the one to show for it
+        "lines": [ln for x in group for ln in x.get("lines", [])],
+        "quote": next((x["quote"] for x in group if x.get("quote")), ""),
+        "kind": "dialogue" if any(x.get("kind") == "dialogue" for x in group) else "action",
     }
     if merged:
         mode = e.get("merge_mode", "span")
@@ -344,6 +348,40 @@ def split(pid, mid):
     edits[str(mid)] = h
     write_json(path, edits)
     return moments(pid)
+
+
+def remap_edits(old, new, edits):
+    """A re-detect renumbers the moments. Move each edit (keep, title, trim, merge) from its old moment
+    to the new moment overlapping it most; an edit whose moment has no counterpart any more is dropped
+    (the caller keeps a copy of the old file)."""
+    by_old = {str(m["id"]): m for m in old}
+
+    def best(m):
+        a, b = m["clip_start"], m["clip_end"]
+        ov, nid = max(((min(b, n["clip_end"]) - max(a, n["clip_start"]), n["id"]) for n in new), default=(0, None))
+        return nid if ov > 0 else None
+
+    out = {}
+    for mid, e in edits.items():
+        if mid not in by_old or not isinstance(e, dict):
+            continue
+        e = dict(e)
+        nid = best(by_old[mid])
+        if e.get("merged"):
+            members = sorted({best(by_old[str(x)]) for x in e["merged"] if str(x) in by_old} - {None})
+            if len(members) >= 2:
+                e["merged"], nid = members, members[0]
+            else:
+                e["keep"] = e.pop("keep_before_merge", e.get("keep", True))
+                for k in MERGE_KEYS:
+                    e.pop(k, None)
+        if nid is None:
+            continue
+        cur = out.setdefault(str(nid), {})
+        for k, v in e.items():                     # a merge wins over a plain edit landing on the same moment
+            if k not in cur or e.get("merged"):
+                cur[k] = v
+    return out
 
 
 def kept_ids(pid):

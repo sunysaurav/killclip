@@ -77,24 +77,43 @@ def _similar(a, b):
     return SequenceMatcher(None, a, b).ratio()
 
 
-def read(video, region, step=0.5, calib_height=None):
-    """[(t, text, confidence)] sampled across the whole clip."""
+def _sample(video, t, region, info, calib_height, thresholds):
+    """The caption at t, as (t, text, confidence), or None."""
+    try:
+        img = media.grab_crop(video, float(t), region, info["width"], info["height"], calib_height)
+    except Exception as e:
+        log.debug("no frame at %.2fs: %s", t, e)
+        return None
+    best = max(((_clean(x), c) for x, c in (_ocr(img, thr) for thr in thresholds)),
+               key=lambda r: (len(r[0]) > 3, r[1]))
+    if best[0] and best[1] >= MIN_LINE_CONF and _plausible(best[0], best[1]):
+        return (float(t), best[0], best[1])
+    return None
+
+
+def read(video, region, step=0.5, calib_height=None, start=0.0, end=None, workers=8):
+    """[(t, text, confidence)] sampled from `start` to `end` (default: the whole video).
+
+    Each sample is its own ffmpeg grab and OCR, so they run `workers` at a time: about 5.5 minutes
+    for an hour of 4K at one sample a second, against half an hour one by one. Progress is reported
+    from this thread only, as samples finish."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     info = media.probe(video)
     thresholds = THRESHOLDS_HDR if info.get("hdr") else THRESHOLDS
-    out = []
     # stop short of the final frame: seeking past it returns nothing to decode
-    for t in np.arange(0.0, max(0.0, info["duration"] - 1.0 / max(info["fps"], 1)), step):
-        progress.step("captions", float(t), info["duration"])
-        try:
-            img = media.grab_crop(video, float(t), region, info["width"], info["height"], calib_height)
-        except Exception as e:
-            log.debug("no frame at %.2fs: %s", t, e)
-            continue
-        best = max(((_clean(t), c) for t, c in (_ocr(img, thr) for thr in thresholds)),
-                   key=lambda r: (len(r[0]) > 3, r[1]))
-        if best[0] and best[1] >= MIN_LINE_CONF and _plausible(best[0], best[1]):
-            out.append((float(t), best[0], best[1]))
-    return out
+    stop = min(end if end is not None else info["duration"], info["duration"] - 1.0 / max(info["fps"], 1))
+    times = [float(t) for t in np.arange(max(0.0, start), max(start, stop), step)]
+    out, done = [], 0
+    with ThreadPoolExecutor(max(1, workers)) as ex:
+        futures = [ex.submit(_sample, video, t, region, info, calib_height, thresholds) for t in times]
+        for f in as_completed(futures):
+            done += 1
+            if done % 20 == 0 or done == len(times):
+                progress.step("captions", done, len(times))
+            r = f.result()
+            if r:
+                out.append(r)
+    return sorted(out)
 
 
 def cues(samples, step=0.5, hold=0.6):

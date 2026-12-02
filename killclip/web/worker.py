@@ -17,6 +17,7 @@ project folder, and every video goes to `store.out_dir()` under ~/Documents/Vide
 """
 import json
 import os
+import shutil
 import sys
 import time
 
@@ -50,12 +51,29 @@ def _colour(args):
 
 
 def do_detect(job, project, cfg, args):
+    from . import store
     video = project["video"]
     info = media.probe(video)
     say(t="stage", stage="scan", total=info["duration"])
+    cfg["dialogue"] = not args.get("no_subtitles")          # GTA: conversations from the game's subtitles
     events = detect.scan(video, cfg, info, ocr=not args.get("no_ocr"))
     ms = detect.moments(events, cfg, info["duration"])
-    out = os.path.join(os.getcwd(), "events.json")
+    here = os.getcwd()
+    subs = cfg.pop("_subtitles", None)
+    if subs is not None:                                     # kept for the Short, search and scoring
+        store.write_json(os.path.join(here, "subtitles.json"), [[round(a, 2), round(b, 2), t] for a, b, t in subs])
+        captions.write_srt(subs, os.path.join(here, "subtitles.srt"))
+    out = os.path.join(here, "events.json")
+    # A re-detect numbers the moments afresh. Keep the old files, and carry every keep, trim and merge
+    # over to the new moment that covers the same part of the recording.
+    edits_path = os.path.join(here, "edits.json")
+    old = store.read_json(out, {}).get("moments") if os.path.exists(out) else None
+    edits = store.read_json(edits_path, {})
+    if old and edits:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        shutil.copy2(out, os.path.join(here, f"events.before-{stamp}.json"))
+        shutil.copy2(edits_path, os.path.join(here, f"edits.before-{stamp}.json"))
+        store.write_json(edits_path, store.remap_edits(old, ms, edits))
     detect.write(out, video, cfg, ms)
     say(t="stage", stage="thumbs", total=len(ms))
     thumbs = os.path.join(os.getcwd(), "thumbs")

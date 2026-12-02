@@ -124,8 +124,17 @@ def audio_check(video, cfg, events):
 
 
 def moments(events, cfg, duration):
+    """Events grouped into moments, each with its clip window.
+
+    Most events are instants or short spans that merge when close (merge_gap) and get clip_pre and
+    clip_post around them. A conversation (kind "dialogue", from killclip.dialogue) is different: it is
+    already one moment with exact edges, so it never merges with another, gets only its small `pad`,
+    and a sound moment lying mostly inside it joins it (the gunfire during an argument belongs to
+    that argument) instead of standing as a second, overlapping moment."""
+    plain = sorted((e for e in events if e.get("kind") != "dialogue"), key=lambda e: e["t"])
+    talk = sorted((e for e in events if e.get("kind") == "dialogue"), key=lambda e: e["t"])
     out = []
-    for e in sorted(events, key=lambda e: e["t"]):
+    for e in plain:
         # An event may span time of its own (a sound moment runs until the gunfire stops);
         # a kill is a single instant and its end is its start.
         end = float(e.get("end", e["t"]))
@@ -134,15 +143,43 @@ def moments(events, cfg, duration):
             out[-1]["events"].append(e)
         else:
             out.append({"start": e["t"], "end": end, "events": [e]})
+    for m in out:
+        m["clip_start"] = max(0.0, m["start"] - cfg["clip_pre"])
+        m["clip_end"] = min(duration, m["end"] + cfg["clip_post"])
+    convs = []
+    for e in talk:
+        pad = float(e.get("pad", 1.0))
+        convs.append({"start": e["t"], "end": float(e["end"]), "events": [e], "kind": "dialogue",
+                      "lines": e.get("lines", []), "quote": e.get("quote", ""),
+                      "clip_start": max(0.0, e["t"] - pad), "clip_end": min(duration, float(e["end"]) + pad)})
+    overlap = lambda a, b: min(a["clip_end"], b["clip_end"]) - max(a["clip_start"], b["clip_start"])
+    kept = []
+    for m in out:                    # gunfire during an argument: part of the argument
+        host = max(convs, default=None, key=lambda c: overlap(c, m))
+        if host and overlap(host, m) >= 0.5 * (m["clip_end"] - m["clip_start"]):
+            host["events"].extend(m["events"])
+        else:
+            kept.append(m)
+    talk_left = []
+    for c in convs:                  # a shout during a chase: part of the chase, which keeps its lines
+        host = max(kept, default=None, key=lambda m: overlap(m, c))
+        if host and overlap(host, c) >= 0.5 * (c["clip_end"] - c["clip_start"]):
+            host["events"].extend(c["events"])
+            host.setdefault("lines", []).extend(c["lines"])
+            host["quote"] = host.get("quote") or c["quote"]
+        else:
+            talk_left.append(c)
+    for m in kept:
+        m["kind"] = "action"
+    out = sorted(kept + talk_left, key=lambda m: m["start"])
     for i, m in enumerate(out, 1):
         m["id"] = i
         m["kills"] = sum(e["kills"] for e in m["events"])
         m["victims"] = [v for e in m["events"] for v in e["victims"] if v]
         m["sources"] = sorted({e["source"] for e in m["events"]})
-        m["labels"] = sorted({e["label"] for e in m["events"] if e.get("label")})
+        m["labels"] = sorted({e["label"] for e in m["events"] if e.get("label")},
+                             key=lambda lab: (lab != "dialogue", lab))       # "dialogue" first
         m["score"] = max((e.get("score") or 0) for e in m["events"])
-        m["clip_start"] = max(0.0, m["start"] - cfg["clip_pre"])
-        m["clip_end"] = min(duration, m["end"] + cfg["clip_post"])
         what = ", ".join(m["labels"]) if m["labels"] else f"kills={m['kills']} {m['victims']}"
         log.info("moment #%02d %8.2f-%.2fs  %s  clip %.2f-%.2f", i, m["start"], m["end"], what,
                  m["clip_start"], m["clip_end"])
@@ -150,6 +187,7 @@ def moments(events, cfg, duration):
 
 
 def write(path, video, cfg, ms):
+    cfg = {k: v for k, v in cfg.items() if not k.startswith("_")}     # working data (the subtitles) stays out
     with open(path, "w") as f:
         json.dump({"video": str(video), "config": cfg, "moments": ms}, f, indent=2)
     with open(os.path.splitext(path)[0] + ".csv", "w", newline="") as f:
