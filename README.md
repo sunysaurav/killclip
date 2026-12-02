@@ -71,13 +71,16 @@ killclip ui                     # opens http://127.0.0.1:8765/
 
 The whole pipeline in a local page, no build step and no extra dependencies:
 
-- **Library**: pick a recording, choose the game, detect with live progress.
-- **Moments**: thumbnails of every moment found; keep or drop each one, cut the kept ones.
-- **Trim**: a filmstrip of the moment with two handles and the detected kills marked; cut with a colour grade.
-- **Short**: a 9:16 preview with the platform's safe zones shaded, a title, the game's own captions read into an editable table, then render.
+- **Library**: every recording in `~/Documents/Videos/Recordings/<Game>/`, its game, length, HDR or SDR, and status; Detect opens as a panel and runs as a job.
+- **Recording**: thumbnails of every moment found; keep or drop each one, cut the kept ones (colour as recorded by default).
+- **Trim**: a filmstrip of the moment with two handles and the detected kills marked.
+- **Short**: a 9:16 preview with the platform's safe zones shaded, a title, the game's own captions, then render.
 - **Montage**: tick projects, pick a track, *Plan* shows the tempo and which kill lands on which beat in seconds, then render.
+- **Jobs**: one queue. A failed job shows what went wrong, how to fix it, its traceback and log, and Retry. Jobs survive a restart (`work/jobs/<id>/`).
+- **Exports**: every file under `~/Documents/Videos` except the recordings, playable, with Reveal, Copy path and Delete, which moves the file to the Trash after an in-page confirm.
+- **Settings**: input and output folders, the player name per game, the default colour; saved to `work/settings.json`. `KILLCLIP_VIDEOS` and `KILLCLIP_OUT` win when set.
 
-Each job runs in its own process and can be cancelled. Projects live in `work/projects/<id>/`; the detector's `events.json` is never edited, your choices go to `edits.json` beside it. The page only ever shows generated SDR files, because browsers cannot play the console's 10-bit HDR recordings. The server listens on localhost only and refuses other hosts and cross-site requests.
+Each job runs in its own process and can be cancelled; a finished job raises a toast and never changes the screen you are on. Projects live in `work/projects/<id>/`; the detector's `events.json` is never edited, your choices go to `edits.json` beside it. Thumbnails and filmstrips are tone-mapped previews, since browsers cannot show the console's 10-bit HDR recordings faithfully; nothing written to the output folder is graded unless you pick a grade. The server listens on localhost only and refuses other hosts and cross-site requests.
 
 ## Editing in DaVinci Resolve
 

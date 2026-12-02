@@ -141,6 +141,16 @@ def create(video, game, player="", name=None):
     return rec
 
 
+def update_project(pid, patch):
+    path = os.path.join(project_dir(pid), "project.json")
+    rec = read_json(path)
+    for k in ("game", "player", "name"):
+        if k in patch and patch[k] is not None:
+            rec[k] = patch[k]
+    write_json(path, rec)
+    return rec
+
+
 def moments(pid):
     """The detector's moments with the user's edits laid over them."""
     d = project_dir(pid)
@@ -192,3 +202,175 @@ def artifacts(pid):
                       "size": os.path.getsize(os.path.join(folder, f))}
                      for f in files if f.endswith(".mp4") or f.endswith(".edl")]
     return out
+
+
+# ---- probing, cached -------------------------------------------------------------------------
+_probe_cache = None
+
+
+def probe(path):
+    """media.probe() remembered by path, size and mtime in work/cache/probe.json, so the Library and
+    Exports can list dozens of files without running ffprobe on each every time."""
+    global _probe_cache
+    cache_file = os.path.join(work(), "cache", "probe.json")
+    if _probe_cache is None:
+        _probe_cache = read_json(cache_file, {})
+    st = os.stat(path)
+    key = f"{os.path.realpath(path)}|{st.st_size}|{int(st.st_mtime)}"
+    if key not in _probe_cache:
+        try:
+            info = media.probe(path)
+        except Exception as e:                    # an unreadable file is listed, not fatal
+            info = {"error": str(e)[:200]}
+        _probe_cache[key] = info
+        write_json(cache_file, _probe_cache)
+    return _probe_cache[key]
+
+
+# ---- the library: recordings in the input folder ----------------------------------------------
+# filename prefixes the PS5 uses, for recordings that sit outside a game folder
+NAME_GAMES = (("grand theft auto", "gta"), ("marvel rivals", "marvel-rivals"), ("battlefield", "battlefield-6"))
+
+
+def guess_game(video):
+    """The config name for a recording: from its game folder first, then from the PS5's file name."""
+    folder = os.path.basename(os.path.dirname(video))
+    for game, name in paths.GAME_FOLDERS.items():         # dict order: battlefield-6 before -mp
+        if name == folder:
+            return game
+    low = os.path.basename(video).lower()
+    for prefix, game in NAME_GAMES:
+        if low.startswith(prefix):
+            return game
+    return None
+
+
+def _video_files(root, depth=2):
+    out = []
+    try:
+        names = sorted(os.listdir(root), key=str.lower)
+    except OSError:
+        return out
+    for name in names:
+        if name.startswith("."):
+            continue
+        full = os.path.join(root, name)
+        if os.path.isdir(full) and depth > 0:
+            out += _video_files(full, depth - 1)
+        elif os.path.splitext(name)[1].lower() in VIDEO_SUFFIXES and os.path.isfile(full):
+            out.append(full)
+    return out
+
+
+def library(input_dir):
+    """Every recording under `input_dir` (game subfolders included), each with its newest project.
+    Recordings a project points at that are no longer on disk are listed too, as missing."""
+    projects = {}
+    for p in all_projects():                    # newest first, so the first one per video wins
+        projects.setdefault(os.path.realpath(p["video"]), p)
+    rows, seen = [], set()
+    for video in _video_files(input_dir):
+        real = os.path.realpath(video)
+        seen.add(real)
+        rows.append(_recording(video, projects.get(real)))
+    for real, p in projects.items():
+        if real not in seen and not os.path.exists(real):
+            rows.append(_recording(real, p, missing=True))
+    return rows
+
+
+def _recording(video, project, missing=False):
+    row = {"path": video, "name": os.path.splitext(os.path.basename(video))[0],
+           "folder": os.path.basename(os.path.dirname(video)), "missing": missing,
+           "game": (project or {}).get("game") or guess_game(video), "poster": poster(video)}
+    if not missing:
+        st = os.stat(video)
+        info = probe(video)
+        row.update(size=st.st_size, mtime=st.st_mtime, duration=info.get("duration"),
+                   width=info.get("width"), height=info.get("height"), fps=info.get("fps"),
+                   hdr=info.get("hdr"), codec=info.get("codec"), error=info.get("error"))
+    if project:
+        ms = moments(project["id"]) if project["has_events"] else []
+        row["project"] = {"id": project["id"], "has_events": project["has_events"],
+                          "moments": len(ms), "kept": sum(1 for m in ms if m["keep"]),
+                          "clips": len(artifacts(project["id"]).get("clips", [])),
+                          "created": project.get("created"), "player": project.get("player", "")}
+    return row
+
+
+# ---- exports: everything made, under the output folder ----------------------------------------
+EXPORT_SUFFIXES = VIDEO_SUFFIXES + (".fcpxml", ".edl")
+DATED = re.compile(r"^\d{4}-\d{2}-\d{2} ")
+
+
+def export_type(rel):
+    """What a file under videos() is, from where it sits: <Game>/<date> <title>/ is a finished video,
+    <Game>/Kill clips/<recording>/ holds clips (with shorts/ and montage/ inside), <Game>/Montages/."""
+    parts = rel.split(os.sep)
+    suffix = os.path.splitext(rel)[1].lower()
+    if suffix in (".fcpxml", ".edl"):
+        return "timeline"
+    if len(parts) >= 3 and parts[1] == "Kill clips":
+        if "shorts" in parts[2:-1]:
+            return "short"
+        if "montage" in parts[2:-1] or parts[-1].startswith("beat-montage"):
+            return "montage"
+        return "clip"
+    if len(parts) >= 2 and parts[1] == "Montages":
+        return "montage"
+    if len(parts) >= 3 and DATED.match(parts[1]):
+        return "video"
+    return "other"
+
+
+def exports(root):
+    """Every video and timeline under `root` except Recordings/, newest first."""
+    out = []
+    for dirpath, dirnames, files in os.walk(root):
+        rel_dir = os.path.relpath(dirpath, root)
+        if rel_dir == ".":
+            dirnames[:] = [d for d in dirnames if d != "Recordings" and not d.startswith(".")]
+        dirnames.sort()
+        for f in files:
+            if f.startswith(".") or os.path.splitext(f)[1].lower() not in EXPORT_SUFFIXES:
+                continue
+            full = os.path.join(dirpath, f)
+            rel = os.path.relpath(full, root)
+            st = os.stat(full)
+            row = {"path": full, "name": f, "rel": rel, "folder": os.path.dirname(rel),
+                   "game": rel.split(os.sep)[0] if os.sep in rel else "", "type": export_type(rel),
+                   "size": st.st_size, "mtime": st.st_mtime}
+            if os.path.splitext(f)[1].lower() in VIDEO_SUFFIXES:
+                info = probe(full)
+                row.update(duration=info.get("duration"), width=info.get("width"), height=info.get("height"),
+                           hdr=info.get("hdr"), codec=info.get("codec"))
+            thumb = next((os.path.join(dirpath, t) for t in ("thumbnail.png", "thumbnail.jpg")
+                          if os.path.exists(os.path.join(dirpath, t))), None)
+            if thumb and row["type"] == "video":
+                row["thumbnail"] = thumb
+            out.append(row)
+    return sorted(out, key=lambda r: r["mtime"], reverse=True)
+
+
+def under(path, root):
+    real, r = os.path.realpath(path), os.path.realpath(root)
+    return real == r or real.startswith(r + os.sep)
+
+
+def trash(path, output_root):
+    """Move one made file to the macOS Trash, so it can be put back from Finder. Only files under the
+    output folder, and never a recording. $KILLCLIP_TRASH_TO moves it to that folder instead (tests)."""
+    import shutil
+    import subprocess
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    if not under(path, output_root) or under(path, os.path.join(output_root, "Recordings")):
+        raise PermissionError(f"only files made under {output_root} can be deleted here")
+    to = os.environ.get("KILLCLIP_TRASH_TO")
+    if to:
+        os.makedirs(to, exist_ok=True)
+        shutil.move(path, os.path.join(to, os.path.basename(path)))
+        return
+    r = subprocess.run(["/usr/bin/trash", path], capture_output=True, text=True)
+    if r.returncode:
+        raise OSError(r.stderr.strip() or f"trash exited {r.returncode}")

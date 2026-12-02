@@ -5,11 +5,12 @@ import os
 from urllib.parse import quote
 
 from .. import beatsync, detect, encode, fonts, grade, media, ocr, panns, paths, short
-from . import jobs, store
+from . import jobs, settings, store
 from .server import HttpError, Router
 
 log = logging.getLogger("killclip.web.api")
 api = Router()
+settings.apply()          # the saved folders, before anything reads paths.videos()
 
 
 def _project(pid):
@@ -54,14 +55,65 @@ def state(req):
                       "captions": bool(cfg.get("caption_region")),
                       "needs_sound": cfg.get("detector") == "gta"})
     return {
-        "home": paths.home(), "work": store.work(),
+        "home": paths.home(), "work": store.work(), "user_home": os.path.expanduser("~"),
         "caps": {"encoder": encoder_name, "ffmpeg": caps.get("version"), "ocr": has_ocr,
                  "sound": panns.available(), "trouble": trouble},
         "games": games,
         "styles": list(beatsync.STYLES), "effects": ["preset", "none", "punch", "flash"],
         "grades": list(grade.GRADES), "short": {"w": short.W, "h": short.H, "safe": short.SAFE},
+        "settings": settings.load(), "game_folders": paths.GAME_FOLDERS,
         "projects": store.all_projects(), "jobs": jobs.registry.list(),
     }
+
+
+@api.get("/api/settings")
+def get_settings(req):
+    return settings.load()
+
+
+@api.put("/api/settings")
+def put_settings(req):
+    try:
+        return settings.save(req.body)
+    except ValueError as e:
+        raise HttpError(400, str(e))
+
+
+@api.get("/api/library")
+def library(req):
+    s = settings.load()
+    ok = os.path.isdir(s["input"])
+    return {"input": s["input"], "input_missing": not ok, "output": paths.videos(),
+            "recordings": store.library(s["input"]) if ok else []}
+
+
+@api.get("/api/exports")
+def exports(req):
+    root = paths.videos()
+    return {"output": root, "items": store.exports(root) if os.path.isdir(root) else []}
+
+
+@api.post("/api/reveal")
+def reveal(req):
+    """Show a file in Finder."""
+    import subprocess
+    path = _checked(req.body.get("path"))
+    if not os.path.exists(path):
+        raise HttpError(404, f"no such file: {path}")
+    subprocess.run(["open", "-R", path], check=False)
+    return {"revealed": path}
+
+
+@api.post("/api/trash")
+def trash(req):
+    path = _checked(req.body.get("path"))
+    try:
+        store.trash(path, paths.videos())
+    except FileNotFoundError:
+        raise HttpError(404, f"no such file: {path}")
+    except PermissionError as e:
+        raise HttpError(403, str(e))
+    return {"trashed": path}
 
 
 @api.get("/api/browse")
@@ -92,8 +144,16 @@ def create_project(req):
 
 @api.get("/api/projects/:pid")
 def get_project(req, pid):
-    return {"project": _project(pid), "moments": store.moments(pid),
-            "artifacts": store.artifacts(pid)}
+    p = _project(pid)
+    return {"project": p, "moments": store.moments(pid), "artifacts": store.artifacts(pid),
+            "video_exists": os.path.exists(p["video"])}
+
+
+@api.put("/api/projects/:pid")
+def update_project(req, pid):
+    """Change a project's game or player name before (re-)detecting."""
+    _project(pid)
+    return store.update_project(pid, req.body)
 
 
 @api.delete("/api/projects/:pid")
@@ -137,6 +197,19 @@ def cancel_job(req, jid):
     if not jobs.registry.cancel(jid):
         raise HttpError(404, f"no running job {jid}")
     return {"cancelled": jid}
+
+
+@api.post("/api/jobs/:jid/retry")
+def retry_job(req, jid):
+    job = jobs.registry.retry(jid)
+    if not job:
+        raise HttpError(404, f"no job {jid}")
+    return job
+
+
+@api.delete("/api/jobs")
+def clear_jobs(req):
+    return {"cleared": jobs.registry.clear_finished()}
 
 
 @api.get("/api/events")

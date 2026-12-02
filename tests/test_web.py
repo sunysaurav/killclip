@@ -15,11 +15,12 @@ TMP = tempfile.mkdtemp(prefix="killclip-web-test-")
 os.environ["KILLCLIP_WORK"] = os.path.join(TMP, "work")       # projects go here, not in the checkout
 os.environ["KILLCLIP_VIDEOS"] = os.path.join(ROOT, "tests")
 os.environ["KILLCLIP_OUT"] = os.path.join(TMP, "videos")      # and clips, not in ~/Documents/Videos
+os.environ["KILLCLIP_TRASH_TO"] = os.path.join(TMP, "trash")  # Delete moves here, not to the real Trash
 sys.path.insert(0, ROOT)
 from PIL import Image  # noqa: E402
 
 from killclip import media  # noqa: E402
-from killclip.web import server, store  # noqa: E402
+from killclip.web import jobs, server, store  # noqa: E402
 from killclip.web.api import api  # noqa: E402
 
 FIX = os.path.join(ROOT, "tests", "fixture.mp4")
@@ -103,11 +104,25 @@ def main():
     events = Events()
     events.start()
 
-    # the page and the state it boots from
+    # the page, its modules, and the state it boots from
     status, page = call("GET", "/")
     assert status == 200 and b"/static/app.js" in page
+    for js in ("app.js", "core.js", "library.js", "recording.js", "jobs.js", "exports.js", "settings.js", "screens.js"):
+        assert call("GET", f"/static/{js}", raw=True)[0] == 200, js
     status, st = call("GET", "/api/state")
     assert status == 200 and st["caps"]["encoder"] and "slowmo" in st["styles"], st["caps"]
+    assert st["settings"]["colour"] == "none", st["settings"]
+
+    # settings: the environment fixes both folders here, so they are read-only; the rest is saved
+    _, s = call("GET", "/api/settings")
+    assert s["locked"] == {"input": "KILLCLIP_VIDEOS", "output": "KILLCLIP_OUT"}, s
+    assert s["output"] == os.environ["KILLCLIP_OUT"], s
+    assert call("PUT", "/api/settings", {"output": "/tmp"})[0] == 400
+    assert call("PUT", "/api/settings", {"colour": "calm"})[0] == 400
+    status, s = call("PUT", "/api/settings", {"players": {"marvel-rivals": " Tunmun ", "gta": ""}, "colour": "natural"})
+    assert status == 200 and s["players"] == {"marvel-rivals": "Tunmun"} and s["colour"] == "natural", s
+    assert json.load(open(os.path.join(store.work(), "settings.json")))["colour"] == "natural"
+    call("PUT", "/api/settings", {"colour": "none"})
 
     # the picker sees the fixture; the guard refuses other hosts, cross-site writes and other folders
     _, b = call("GET", f"/api/browse?path={os.path.join(ROOT, 'tests')}")
@@ -125,6 +140,14 @@ def main():
     time.sleep(0.3)
     assert events.of("progress", job["id"]), "no progress events for the detect job"
     assert any(j["state"] == "done" for j in events.of("job", job["id"])), "no done event for the detect job"
+
+    # the library lists the input folder's recordings with their project
+    _, lib = call("GET", "/api/library")
+    row = next(r for r in lib["recordings"] if r["name"] == "fixture")
+    assert row["project"]["id"] == pid and row["project"]["has_events"] and row["duration"] > 50, row
+    assert store.guess_game("/x/Recordings/GTA 6/a.mp4") == "gta"
+    assert store.guess_game("/x/Marvel Rivals_20260910145757.webm") == "marvel-rivals"
+    assert call("PUT", f"/api/projects/{pid}", {"player": "Tunmun"})[1]["player"] == "Tunmun"
 
     # known moments laid down by hand, so the rest does not depend on the game's templates
     pd = store.project_dir(pid)
@@ -161,7 +184,8 @@ def main():
     # cut the trimmed moment, list it, and serve part of it the way a <video> element asks
     job = run_job("cut", pid, {"moments": [got[1]], "grade": "none", "fcpxml": True})
     clip = job["result"]["clips"][0]
-    timeline = open(job["result"]["timeline"]).read()          # markers come from events.json, not the page
+    job_timeline = job["result"]["timeline"]
+    timeline = open(job_timeline).read()          # markers come from events.json, not the page
     assert timeline.count("<marker ") == 1 and 'value="kill"' in timeline, timeline
     assert abs(media.probe(clip)["duration"] - 7.0) < 0.3, media.probe(clip)["duration"]
     _, clips = call("GET", "/api/clips")
@@ -176,6 +200,46 @@ def main():
     d = media.probe(r["montage"])["duration"]
     assert abs(d - plan["length"]) < 0.3, (d, plan["length"])
 
+    # exports: everything made, typed by where it sits; the recording itself is not listed
+    _, ex = call("GET", "/api/exports")
+    kinds = {os.path.realpath(i["path"]): i["type"] for i in ex["items"]}
+    assert kinds.get(os.path.realpath(clip)) == "clip", kinds
+    assert kinds.get(os.path.realpath(r["montage"])) == "montage", kinds
+    assert kinds.get(os.path.realpath(job_timeline)) == "timeline", kinds
+    assert store.export_type(os.path.join("GTA 6", "2026-11-30 Mandy Short", "Mandy Short.mp4")) == "video"
+
+    # delete moves a made file to the Trash; a recording or a file outside the output folder is refused
+    rec_dir = os.path.join(os.environ["KILLCLIP_OUT"], "Recordings", "GTA 6")
+    os.makedirs(rec_dir, exist_ok=True)
+    rec = os.path.join(rec_dir, "keep-me.mp4")
+    open(rec, "wb").close()
+    assert call("POST", "/api/trash", {"path": rec})[0] == 403 and os.path.exists(rec)
+    assert call("POST", "/api/trash", {"path": FIX})[0] == 403 and os.path.exists(FIX)
+    assert call("POST", "/api/trash", {"path": clip})[0] == 200
+    assert not os.path.exists(clip) and os.path.exists(os.path.join(os.environ["KILLCLIP_TRASH_TO"], os.path.basename(clip)))
+
+    # a failed job keeps its error, traceback, log file and a fix; Retry runs it again
+    status, bad = call("POST", "/api/jobs", {"kind": "captions", "project": pid, "args": {"clip": FIX}})
+    t0 = time.time()
+    while call("GET", f"/api/jobs/{bad['id']}")[1]["job"]["state"] not in ("failed", "done") and time.time() - t0 < 60:
+        time.sleep(0.3)
+    _, d = call("GET", f"/api/jobs/{bad['id']}")
+    j = d["job"]
+    assert j["state"] == "failed" and "caption_region" in j["error"], j
+    assert j["trace"] and j["hint"] and j["log_file"] and os.path.exists(j["log_file"]), j
+    assert os.path.exists(os.path.join(store.work(), "jobs", bad["id"], "log.txt"))
+    status, again = call("POST", f"/api/jobs/{bad['id']}/retry")
+    assert status == 200 and again["id"] != bad["id"] and again["kind"] == "captions", again
+
+    # jobs survive a restart: a fresh registry reads them back, and one cut off mid-run is failed
+    ghost = os.path.join(store.work(), "jobs", "20260101-000000-detect-dead")
+    store.write_json(os.path.join(ghost, "job.json"), {"id": "20260101-000000-detect-dead", "kind": "detect",
+                     "project": pid, "state": "running", "args": {}, "created": 1.0})
+    fresh = jobs.Registry(parallel=0)
+    assert fresh.get(bad["id"])["state"] == "failed" and fresh.tail(bad["id"]), "failed job not reloaded"
+    dead = fresh.get("20260101-000000-detect-dead")
+    assert dead["state"] == "failed" and "Interrupted" in dead["error"] and "Retry" in dead["hint"], dead
+
     # a queued job can be cancelled before it starts
     status, a = call("POST", "/api/jobs", {"kind": "detect", "project": pid, "args": {}})
     status, b = call("POST", "/api/jobs", {"kind": "detect", "project": pid, "args": {}})
@@ -183,6 +247,14 @@ def main():
     assert call("DELETE", f"/api/jobs/{a['id']}")[0] == 200
     time.sleep(1)
     assert call("GET", f"/api/jobs/{b['id']}")[1]["job"]["state"] == "cancelled"
+
+    # Clear finished forgets done, failed and cancelled jobs, and only those
+    t0 = time.time()
+    while any(j["state"] in ("queued", "running") for j in call("GET", "/api/jobs")[1]) and time.time() - t0 < 120:
+        time.sleep(0.5)
+    _, c = call("DELETE", "/api/jobs")
+    assert c["cleared"] >= 5 and call("GET", "/api/jobs")[1] == [], c
+    assert not os.path.exists(os.path.join(store.work(), "jobs", bad["id"]))
 
     print("OK: web checks passed;", TMP)
 

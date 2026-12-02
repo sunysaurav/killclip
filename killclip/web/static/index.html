@@ -3,54 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>killclip</title>
+<title>Killclip Studio</title>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<header>
-  <h1>killclip</h1>
-  <div class="nav"><a data-go="#/" id="nav-lib">Library</a><a data-go="#/short" id="nav-short">Short</a><a data-go="#/montage" id="nav-montage">Montage</a></div>
-  <nav id="crumbs"></nav>
-  <div id="caps" class="caps"></div>
-</header>
-
-<main id="view"></main>
-
-<aside id="jobs" class="jobs" hidden>
-  <div class="jobs-head"><strong>Running</strong><button id="jobs-close" class="link">hide</button></div>
-  <div id="jobs-list"></div>
-  <pre id="joblog" class="joblog"></pre>
-</aside>
-
-<template id="tpl-library">
-  <section class="split">
-    <div class="pane">
-      <h2>Pick a recording</h2>
-      <div class="roots" id="roots"></div>
-      <div class="crumb" id="browse-path"></div>
-      <ul class="files" id="files"></ul>
+<div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><i aria-hidden="true"></i>Killclip Studio</div>
+    <a class="nav" id="nav-lib" href="#/">Library</a>
+    <a class="nav" id="nav-jobs" href="#/jobs">Jobs <span class="pill accent" id="jobs-pill" hidden></span></a>
+    <a class="nav" id="nav-exports" href="#/exports">Exports</a>
+    <a class="nav" id="nav-settings" href="#/settings">Settings</a>
+    <div class="navgroup th">Make</div>
+    <a class="nav" id="nav-short" href="#/short">Short</a>
+    <a class="nav" id="nav-montage" href="#/montage">Montage</a>
+    <div class="grow"></div>
+    <a class="sidebox" id="running" href="#/jobs" hidden></a>
+    <div class="sidebox">
+      <div class="th">Folders</div>
+      <div><div class="small dim">Input</div><div class="path" id="f-in"></div></div>
+      <div><div class="small dim">Output</div><div class="path" id="f-out"></div></div>
+      <a href="#/settings" class="small">Change folders</a>
     </div>
-    <div class="pane">
-      <h2>Projects</h2>
-      <div class="cards" id="projects"></div>
-    </div>
-  </section>
-</template>
-
-<template id="tpl-newproject">
-  <div class="dialog">
-    <h3 id="np-name"></h3>
-    <div class="facts" id="np-facts"></div>
-    <label>Game <select id="np-game"></select></label>
-    <label>Your in-game name <input id="np-player" placeholder="leave blank to use the config's"></label>
-    <div class="row">
-      <button id="np-go" class="primary">Create and detect</button>
-      <button id="np-cancel" class="link">cancel</button>
-    </div>
-    <p class="hint" id="np-hint"></p>
-  </div>
-</template>
-
+  </nav>
+  <main id="view" aria-live="polite"></main>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<dialog id="confirm"><form method="dialog" style="display:flex;flex-direction:column;gap:12px">
+  <b id="confirm-title"></b><div class="dim small" id="confirm-body"></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end">
+    <button value="no" class="quiet" type="submit">Keep it</button>
+    <button value="yes" class="danger" type="submit" id="confirm-ok">Move to Trash</button>
+  </div></form></dialog>
 <script type="module" src="/static/app.js"></script>
 </body>
 </html>

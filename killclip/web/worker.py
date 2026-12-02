@@ -33,11 +33,19 @@ def _sink(stage, done, total, extra):
 
 
 def _cfg(project):
+    """The game's config, with the player name from the project, else from Settings, else the config's."""
+    from . import settings
     path = detect.config_path(project["game"])
     cfg = detect.load_config(path, project["game"])
-    if project.get("player"):
-        cfg["player_name"] = project["player"]
+    player = project.get("player") or settings.player(project["game"])
+    if player:
+        cfg["player_name"] = player
     return cfg
+
+
+def _colour(args):
+    from . import settings
+    return args.get("grade") or settings.load()["colour"]
 
 
 def do_detect(job, project, cfg, args):
@@ -77,7 +85,7 @@ def do_cut(job, project, cfg, args):
                f"{'_v' if args.get('vertical') else ''}.mp4"
         dst = os.path.join(out_dir, name)
         cut.cut_clip(video, m["clip_start"], m["clip_end"], dst, info,
-                     args.get("vertical", False), args.get("grade", "none"))
+                     args.get("vertical", False), _colour(args))
         written.append(dst)
         say(t="artifact", kind="clip", path=dst, moment=m["id"])
         say(t="progress", stage="cut", done=i, total=len(ms))
@@ -152,7 +160,7 @@ def do_beatsync(job, project, cfg, args):
                                   bpm=args.get("bpm"), streak_gap=args.get("streak_gap", 6.0),
                                   style=args.get("style", "slowmo"),
                                   effect=args.get("effect", "preset"),
-                                  grade=args.get("grade", "none"),
+                                  grade=_colour(args),
                                   music_start=args.get("music_start"))
     say(t="artifact", kind="montage", path=dst)
     return {"montage": dst, "tempo": tempo, "slots": len(slots),
@@ -184,7 +192,11 @@ def main(job_dir):
         say(t="result", data=fn(job, project, cfg, job.get("args") or {}))
         return 0
     except BaseException as e:                 # SystemExit is a normal failure mode in this package
+        import logging
         import traceback
+        # into the log too (stderr, and this job's file), so "Open log file" shows what happened
+        logging.getLogger("killclip.web.worker").error("%s failed: %s: %s\n%s", job["kind"], type(e).__name__, e,
+                                                       traceback.format_exc().rstrip())
         say(t="error", message=f"{type(e).__name__}: {e}", trace=traceback.format_exc()[-2000:])
         return 1
 

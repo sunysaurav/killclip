@@ -1,298 +1,150 @@
-// The UI. No build step: the server is the state, and the event stream says when to re-read it.
-// Library, project and job chrome live here; the trim, short and montage screens are in screens.js.
+// The frame: router, sidebar, event stream, toasts for finished jobs. No build step.
+//
+// Every screen gets a ctx: its own root element, an AbortSignal, and alive(). Moving to another
+// screen detaches the old root, aborts its requests and drops its event listeners, so a late
+// response can never paint over the screen you moved to, and nothing navigates on its own.
+import { $, api, emit, errText, esc, fmt, kindLabel, on, projectName, refreshState, state, tidy, toast } from "./core.js";
+import { screenExports } from "./exports.js";
+import { screenJobs } from "./jobs.js";
+import { screenLibrary } from "./library.js";
+import { screenRecording } from "./recording.js";
 import { screenMontage, screenShort, screenTrim } from "./screens.js";
+import { screenSettings } from "./settings.js";
 
-export const $ = (sel, root = document) => root.querySelector(sel);
 const view = $("#view");
 
-export const api = {
-  async get(path) { return this.go("GET", path); },
-  async post(path, body) { return this.go("POST", path, body); },
-  async put(path, body) { return this.go("PUT", path, body); },
-  async del(path) { return this.go("DELETE", path); },
-  async go(method, path, body) {
-    const r = await fetch(path, {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : {},
-      body: body ? JSON.stringify(body) : null,
-    });
-    const out = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(out.error || `${r.status} ${path}`);
-    return out;
-  },
-};
+const ROUTES = [
+  [/^#\/p\/([^/]+)\/m\/([^/]+)$/, "lib", (ctx, m) => screenTrim(ctx, m[1], m[2])],
+  [/^#\/p\/([^/]+)$/, "lib", (ctx, m) => screenRecording(ctx, m[1])],
+  [/^#\/jobs$/, "jobs", (ctx, m, q) => screenJobs(ctx, q)],
+  [/^#\/exports$/, "exports", (ctx, m, q) => screenExports(ctx, q)],
+  [/^#\/settings$/, "settings", (ctx) => screenSettings(ctx)],
+  [/^#\/short$/, "short", (ctx, m, q) => screenShort(ctx, q.get("clip"))],
+  [/^#\/montage$/, "montage", (ctx) => screenMontage(ctx)],
+  [/^#\/?$/, "lib", (ctx) => screenLibrary(ctx)],
+];
 
-export const state = { server: null, jobs: new Map(), openJob: null };
-
-export const fmt = {
-  time(s) {
-    if (s == null) return "";
-    const m = Math.floor(s / 60), r = Math.floor(s % 60);
-    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
-  },
-  size(b) {
-    if (!b) return "";
-    const u = ["B", "KB", "MB", "GB"]; let i = 0;
-    while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
-    return `${b.toFixed(i ? 1 : 0)} ${u[i]}`;
-  },
-};
-
-// ---- chrome -------------------------------------------------------------------------------
-function renderCaps() {
-  const c = state.server.caps;
-  const bits = [
-    `ffmpeg <b>${c.ffmpeg || "?"}</b>`,
-    `encoder <b>${c.encoder || "none"}</b>`,
-    c.ocr ? "ocr <b>ok</b>" : `<span class="bad">ocr missing</span>`,
-    c.sound ? "sound <b>ok</b>" : `sound <b>off</b>`,
-  ];
-  $("#caps").innerHTML = bits.join("");
-  if (c.trouble?.length) $("#caps").title = c.trouble.join("\n");
-}
-
-function crumbs(parts) {
-  $("#crumbs").innerHTML = parts
-    .map((p, i) => (i === parts.length - 1 ? `<span>${p.label}</span>` : `<a data-go="${p.href}">${p.label}</a>`))
-    .join(" › ");
-}
-
-// ---- jobs panel ---------------------------------------------------------------------------
-function renderJobs() {
-  const live = [...state.jobs.values()].filter((j) => j.state === "queued" || j.state === "running");
-  const recent = [...state.jobs.values()].sort((a, b) => b.created - a.created).slice(0, 6);
-  const panel = $("#jobs");
-  panel.hidden = recent.length === 0;
-  $("#jobs-list").innerHTML = recent.map((j) => {
-    const p = j.progress || {};
-    const pct = p.total ? Math.min(100, (p.done / p.total) * 100) : (j.state === "running" ? 100 : 0);
-    const detail = p.total ? `${p.stage} ${Math.round(p.done)}/${Math.round(p.total)}` : (p.stage || "");
-    return `<div class="job" data-job="${j.id}">
-      <div class="top"><span>${j.kind}${j.project ? " · " + j.project : ""}</span>
-        <span class="state ${j.state}">${j.state}</span></div>
-      <div class="l" style="color:var(--dim);font-size:12px">${detail}${j.error ? " — " + j.error : ""}</div>
-      <div class="bar"><i style="width:${pct}%${p.total ? "" : ";opacity:.35"}"></i></div>
-      ${j.state === "running" ? `<button class="link" data-cancel="${j.id}">cancel</button>` : ""}
-    </div>`;
-  }).join("");
-  if (!live.length && state.openJob && !state.jobs.get(state.openJob)?.state?.match(/running|queued/)) {
-    // leave the log visible after it finishes
-  }
-}
-
-async function showJobLog(jid) {
-  state.openJob = jid;
-  const { log } = await api.get(`/api/jobs/${jid}`);
-  $("#joblog").textContent = log.join("\n");
-  $("#joblog").scrollTop = 1e9;
-}
-
-// ---- screens ------------------------------------------------------------------------------
-async function screenLibrary() {
-  crumbs([]);
-  view.innerHTML = "";
-  view.append($("#tpl-library").content.cloneNode(true));
-  renderProjects();
-  await renderBrowse();
-}
-
-function renderProjects() {
-  const list = state.server.projects;
-  const el = $("#projects");
-  if (!list.length) { el.innerHTML = `<p class="empty">No projects yet. Pick a recording on the left.</p>`; return; }
-  el.innerHTML = list.map((p) => `
-    <div class="card" data-project="${p.id}">
-      ${p.poster ? `<img loading="lazy" src="/media/file?path=${encodeURIComponent(p.poster)}">` : `<img>`}
-      <div class="meta"><b>${p.name}</b>
-        <span>${p.game} · ${p.moments ? p.moments + " moments" : "not detected"}</span></div>
-    </div>`).join("");
-}
-
-async function renderBrowse(path) {
-  const b = await api.get("/api/browse" + (path ? `?path=${encodeURIComponent(path)}` : ""));
-  $("#roots").innerHTML = b.roots.map((r) => `<button class="chip" data-dir="${r.path}">${r.name}</button>`).join("");
-  $("#browse-path").textContent = b.dir;
-  const up = b.parent ? `<li data-dir="${b.parent}"><span>..</span><span class="kind">up</span></li>` : "";
-  $("#files").innerHTML = up + b.entries.map((e) => `
-    <li data-${e.kind === "dir" ? "dir" : "video"}="${e.path}">
-      <span>${e.name}</span><span class="kind">${e.kind === "dir" ? "" : fmt.size(e.size)}</span>
-    </li>`).join("");
-}
-
-async function newProject(video) {
-  const info = await api.get(`/api/probe?path=${encodeURIComponent(video)}`);
-  view.innerHTML = "";
-  view.append($("#tpl-newproject").content.cloneNode(true));
-  $("#np-name").textContent = info.name;
-  $("#np-facts").innerHTML = [
-    `<span><b>${info.width}×${info.height}</b></span>`,
-    `<span><b>${info.fps.toFixed(0)}</b> fps</span>`,
-    `<span><b>${fmt.time(info.duration)}</b></span>`,
-    `<span><b>${fmt.size(info.size)}</b></span>`,
-    info.hdr ? `<span><b>HDR</b></span>` : "",
-    `<span>${info.codec}</span>`,
-  ].join("");
-  $("#np-game").innerHTML = state.server.games
-    .map((g) => `<option value="${g.game}"${g.needs_sound && !state.server.caps.sound ? " disabled" : ""}>
-       ${g.game}${g.needs_sound && !state.server.caps.sound ? " (needs the sound extra)" : ""}</option>`).join("");
-  const guess = state.server.games.find((g) => video.toLowerCase().includes(g.game.split("-")[0]));
-  if (guess) $("#np-game").value = guess.game;
-  $("#np-cancel").onclick = () => go("#/");
-  $("#np-go").onclick = async () => {
-    $("#np-go").disabled = true;
-    $("#np-hint").textContent = "creating…";
-    try {
-      const p = await api.post("/api/projects", {
-        video, game: $("#np-game").value, player: $("#np-player").value.trim(),
-      });
-      await api.post("/api/jobs", { kind: "detect", project: p.id, args: {} });
-      await refresh();
-      go(`#/p/${p.id}`);
-    } catch (e) {
-      $("#np-hint").textContent = e.message;
-      $("#np-go").disabled = false;
-    }
-  };
-}
-
-async function screenProject(pid) {
-  const { project, moments } = await api.get(`/api/projects/${pid}`);
-  crumbs([{ label: "Library", href: "#/" }, { label: project.name }]);
-  const kept = moments.filter((m) => m.keep).length;
-  view.innerHTML = `
-    <div class="toolbar">
-      <strong>${project.name}</strong>
-      <span style="color:var(--dim)">${project.game} · ${moments.length} moments · ${kept} kept</span>
-      <span style="flex:1"></span>
-      <button class="chip" data-redetect="${pid}">re-detect</button>
-      <button class="primary" data-cut="${pid}">Cut kept clips</button>
-    </div>
-    ${moments.length ? `<div class="grid">${moments.map((m) => momentCard(pid, m)).join("")}</div>`
-      : `<p class="empty">Nothing detected yet. If a job is running, its progress is bottom right.</p>`}`;
-}
-
-function momentCard(pid, m) {
-  const label = m.labels?.length ? m.labels.join(", ")
-    : `${m.kills} kill${m.kills === 1 ? "" : "s"}${m.victims?.length ? " · " + m.victims.join(", ") : ""}`;
-  return `<div class="moment ${m.keep ? "" : "dropped"}" data-moment="${m.id}">
-    <img loading="lazy" data-go="#/p/${pid}/m/${m.id}" style="cursor:pointer" title="trim this moment"
-         src="/media/thumb/${pid}/m${String(m.id).padStart(2, "0")}.jpg" onerror="this.style.visibility='hidden'">
-    <div class="meta">
-      <span class="t">#${m.id} · ${fmt.time(m.start)}${m.end > m.start ? "–" + fmt.time(m.end) : ""}</span>
-      <span class="l">${label}</span>
-      <span class="l">clip ${fmt.time(m.clip_start)}–${fmt.time(m.clip_end)}${m.score != null ? " · score " + m.score : ""}</span>
-      <div class="row" style="margin-top:4px">
-        <button class="chip" data-keep="${m.id}" data-pid="${pid}">${m.keep ? "drop" : "keep"}</button>
-        <button class="chip" data-go="#/p/${pid}/m/${m.id}">trim</button>
-      </div>
-    </div></div>`;
-}
-
-// ---- routing ------------------------------------------------------------------------------
-export function go(hash) { location.hash = hash; }
-
-export function waitForJob(jid) {
-  return new Promise((resolve) => {
-    const check = async () => {
-      const { job } = await api.get(`/api/jobs/${jid}`);
-      if (["done", "failed", "cancelled"].includes(job.state)) return resolve(job);
-      setTimeout(check, 1000);
-    };
-    check();
-  });
-}
+let seq = 0;
+let current = null;
 
 async function route() {
-  const h = location.hash || "#/";
-  const [path, query] = h.split("?");
+  const my = ++seq;
+  current?.abort();
+  const ctl = new AbortController();
+  current = ctl;
+  const [path, query] = (location.hash || "#/").split("?");
   const q = new URLSearchParams(query || "");
-  for (const [id, re] of [["nav-lib", /^#\/(p\/|$)/], ["nav-short", /^#\/short/], ["nav-montage", /^#\/montage/]])
-    $("#" + id).classList.toggle("on", re.test(path));
+  let hit = ROUTES.find(([re]) => re.test(path)) || ROUTES[ROUTES.length - 1];
+  const [re, nav, render] = hit;
+  for (const id of ["lib", "jobs", "exports", "settings", "short", "montage"])
+    $("#nav-" + id).classList.toggle("on", id === nav);
+
+  const root = document.createElement("section");
+  root.className = "screen";
+  root.innerHTML = `<div class="loading"><span class="spin"></span>Loading…</div>`;
+  view.replaceChildren(root);
+  const ctx = {
+    root, signal: ctl.signal,
+    alive: () => my === seq && !ctl.signal.aborted,
+    q: (sel) => root.querySelector(sel),
+    qa: (sel) => [...root.querySelectorAll(sel)],
+    on(kind, fn) { const off = on(kind, fn); ctl.signal.addEventListener("abort", off); return off; },
+    api: {
+      get: (p) => api.get(p, ctl.signal), post: (p, b) => api.post(p, b, ctl.signal),
+      put: (p, b) => api.put(p, b, ctl.signal), del: (p) => api.del(p, ctl.signal),
+    },
+  };
   try {
-    let m;
-    if ((m = path.match(/^#\/p\/([^/]+)\/m\/([^/]+)$/))) { crumbs([{ label: "Library", href: "#/" }, { label: m[1], href: `#/p/${m[1]}` }, { label: `moment ${m[2]}` }]); return await screenTrim(m[1], m[2]); }
-    if ((m = path.match(/^#\/p\/([^/]+)$/))) return await screenProject(m[1]);
-    if (path === "#/short") { crumbs([]); return await screenShort(q.get("clip")); }
-    if (path === "#/montage") { crumbs([]); return await screenMontage(); }
-    return await screenLibrary();
+    await render(ctx, path.match(re) || [], q);
   } catch (e) {
-    view.innerHTML = `<p class="empty">${e.message}</p>`;
+    if (!ctx.alive() || e.name === "AbortError") return;
+    root.innerHTML = `<div class="errcard"><div class="th">This screen could not load</div>
+      <div>${esc(errText(e))}</div>
+      <div class="toolbar"><button class="sm" id="again">Try again</button><a class="btn sm quiet" href="#/">Library</a></div></div>`;
+    root.querySelector("#again").onclick = route;
   }
 }
 
-async function refresh() {
-  state.server = await api.get("/api/state");
-  state.jobs = new Map(state.server.jobs.map((j) => [j.id, j]));
-  renderCaps();
-  renderJobs();
+// ---- sidebar -----------------------------------------------------------------------------
+function renderSide() {
+  const s = state.server?.settings;
+  if (s) { $("#f-in").textContent = tidy(s.input); $("#f-out").textContent = tidy(s.output); }
+  const jobs = [...state.jobs.values()];
+  const live = jobs.filter((j) => j.state === "running" || j.state === "queued");
+  const pill = $("#jobs-pill");
+  const running = live.filter((j) => j.state === "running").length;
+  pill.hidden = !live.length;
+  pill.textContent = running ? `${running} running` : `${live.length} queued`;
+  const run = jobs.find((j) => j.state === "running");
+  const box = $("#running");
+  box.hidden = !run;
+  if (run) {
+    const pct = fmt.pct(run.progress);
+    box.innerHTML = `<div class="th">Running</div>
+      <div class="small ell">${esc(kindLabel(run.kind))}${run.project ? " · " + esc(projectName(run.project)) : ""}</div>
+      <div class="bar${pct == null ? " unknown" : ""}"><i style="width:${pct ?? 100}%"></i></div>
+      <div class="small dim">${esc(run.progress?.stage || "starting")}${pct != null ? ` · ${pct}%` : ""}
+        ${live.length > 1 ? ` · ${live.length - 1} queued` : ""}</div>`;
+  }
 }
 
-// ---- events -------------------------------------------------------------------------------
+// ---- finished jobs raise a toast; they never change the screen ------------------------------
+function jobToast(j) {
+  const r = j.result || {};
+  if (j.state === "failed") {
+    return toast({ kind: "failed", title: `${kindLabel(j.kind)} failed`, detail: (j.error || "").split("\n")[0],
+      actions: [{ label: "Details", href: `#/jobs?id=${encodeURIComponent(j.id)}` }] });
+  }
+  if (j.state !== "done") return;
+  const exportsLink = (p) => `#/exports?path=${encodeURIComponent(p)}`;
+  if (j.kind === "detect")
+    return toast({ title: "Detect finished", detail: `${projectName(j.project)} · ${r.moments ?? 0} moments, ${r.kills ?? 0} kills`,
+      actions: j.project ? [{ label: "Open", href: `#/p/${encodeURIComponent(j.project)}` }] : [] });
+  if (j.kind === "cut" && r.clips?.length)
+    return toast({ title: `Cut ${r.clips.length} clip${r.clips.length === 1 ? "" : "s"}`, detail: r.clips[0].split("/").pop(),
+      actions: [{ label: "Play", href: exportsLink(r.clips[0]) }] });
+  if (j.kind === "short" && r.short)
+    return toast({ title: "Short written", detail: r.short.split("/").pop(), actions: [{ label: "Play", href: exportsLink(r.short) }] });
+  if (j.kind === "beatsync" && r.montage)
+    return toast({ title: "Montage written", detail: r.montage.split("/").pop(), actions: [{ label: "Play", href: exportsLink(r.montage) }] });
+  toast({ title: `${kindLabel(j.kind)} finished` });
+}
+
+// ---- the event stream ----------------------------------------------------------------------
 function listen() {
   const es = new EventSource("/api/events");
   es.addEventListener("job", (e) => {
     const j = JSON.parse(e.data);
-    state.jobs.set(j.id, { ...state.jobs.get(j.id), ...j });
-    renderJobs();
-    if (j.state === "running" && !state.openJob) showJobLog(j.id);
+    const prev = state.jobs.get(j.id);
+    state.jobs.set(j.id, { ...prev, ...j });
+    renderSide();
+    if (prev && prev.state !== j.state && ["done", "failed"].includes(j.state)) jobToast(state.jobs.get(j.id));
+    emit("job", state.jobs.get(j.id));
   });
   es.addEventListener("progress", (e) => {
     const p = JSON.parse(e.data);
     const j = state.jobs.get(p.id);
-    if (j) { j.progress = p; renderJobs(); }
+    if (j) { j.progress = p; renderSide(); emit("progress", j); }
   });
-  es.addEventListener("log", (e) => {
-    const { id, line } = JSON.parse(e.data);
-    if (id !== state.openJob) return;
-    const pre = $("#joblog");
-    pre.textContent += (pre.textContent ? "\n" : "") + line;
-    pre.scrollTop = 1e9;
-  });
-  // A finished job changes a project. Only the library and that project's page are re-rendered:
-  // trim, short and montage hold the user's unsaved state (captions, title, handles) and must not reset.
+  es.addEventListener("log", (e) => emit("log", JSON.parse(e.data)));
   es.addEventListener("project", async (e) => {
-    const { id } = JSON.parse(e.data);
-    await refresh();
-    const h = (location.hash || "#/").split("?")[0];
-    if (h === "#/" || h === `#/p/${id}`) route();
+    const data = JSON.parse(e.data);
+    await refreshState().catch(() => {});
+    renderSide();
+    emit("project", data);
   });
   es.onerror = () => {};   // EventSource reconnects on its own
 }
 
-document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-dir],[data-video],[data-project],[data-go],[data-cancel],[data-job],[data-keep],[data-cut],[data-redetect]");
-  if (!t) return;
-  if (t.dataset.dir) return renderBrowse(t.dataset.dir);
-  if (t.dataset.video) return newProject(t.dataset.video);
-  if (t.dataset.project) return go(`#/p/${t.dataset.project}`);
-  if (t.dataset.go) return go(t.dataset.go);
-  if (t.dataset.cancel) { await api.del(`/api/jobs/${t.dataset.cancel}`); return; }
-  if (t.dataset.keep) {
-    const card = t.closest(".moment");
-    const keep = card.classList.contains("dropped");
-    await api.put(`/api/projects/${t.dataset.pid}/moments/${t.dataset.keep}`, { keep });
-    card.classList.toggle("dropped", !keep);
-    t.textContent = keep ? "drop" : "keep";
-    return;
-  }
-  if (t.dataset.redetect) {
-    await api.post("/api/jobs", { kind: "detect", project: t.dataset.redetect, args: {} });
-    return;
-  }
-  if (t.dataset.cut) {
-    const pid = t.dataset.cut;
-    const { moments } = await api.get(`/api/projects/${pid}`);
-    const keep = moments.filter((m) => m.keep);
-    if (!keep.length) return;
-    await api.post("/api/jobs", { kind: "cut", project: pid, args: { moments: keep, edl: true, fcpxml: true } });
-    return;
-  }
-  if (t.dataset.job) return showJobLog(t.dataset.job);
-});
-
-$("#jobs-close").onclick = () => { $("#jobs").hidden = true; };
+on("state", renderSide);
 window.addEventListener("hashchange", route);
 
-await refresh();
+try {
+  await refreshState();
+} catch (e) {
+  view.innerHTML = `<div class="errcard"><div class="th">The server did not answer</div><div>${esc(errText(e))}</div>
+    <div class="small">Is <span class="mono">killclip ui</span> still running?</div></div>`;
+}
+renderSide();
 listen();
 await route();
