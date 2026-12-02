@@ -58,8 +58,9 @@ export async function screenLibrary(ctx) {
   function spec(r) {
     if (r.missing) return esc(r.path);
     if (r.error) return `<span style="color:var(--bad)">cannot read: ${esc(r.error)}</span>`;
+    const ext = (r.path.split(".").pop() || "").toUpperCase();      // two files can share a name (.webm and .mp4)
     return [r.width && `${r.width}x${r.height}`, r.fps && `${r.fps.toFixed(2)} fps`, r.hdr ? "HDR" : "SDR",
-      r.codec, fmt.size(r.size)].filter(Boolean).map(esc).join(" · ");
+      r.codec, ext, fmt.size(r.size)].filter(Boolean).map(esc).join(" · ");
   }
 
   function visible() {
