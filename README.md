@@ -152,10 +152,11 @@ so the shootout and its death are one clip. The same model then reads each conve
 and rates it 1-10 as a Short. Every moment gets a 0-100 **virality score** with its reasons
 (`killclip/virality.py`: dialogue, the model's rating, sustained action, a payoff such as WASTED or
 a punchy last line, a hook in the first 4 seconds, cutscenes, length; pause-map and menu time sinks
-it), and the Recording page lists moments best first. On two recordings with answer keys, the top 10
-held 7 of 12 and 8 of 8 known-good moments, against 4 and 0 for sound alone. It adds about 6
-minutes an hour (it reads while the subtitles are OCRed); with no vision model the step is skipped
-and the score uses everything else. `"scenes": false` turns it off. Nothing leaves the machine.
+it), and the Recording page lists moments best first. On three recordings with answer keys (one
+reviewed blind), the top 10 held 21 of 28 good moments: 6 with sound alone, 17 with subtitles but no
+labels or rating. It adds about 6 minutes an hour (it reads while the subtitles are OCRed: about 12
+minutes in all for an hour of 4K); with no vision model the step is skipped and the score uses
+everything else. `"scenes": false` turns it off. Nothing leaves the machine.
 
 ```sh
 killclip --game gta detect session.webm --out events.json   # moments from the audio and the subtitles
