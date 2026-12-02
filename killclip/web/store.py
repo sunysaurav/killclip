@@ -35,9 +35,12 @@ def project_dir(pid):
 
 
 def write_json(path, obj):
-    """Atomic, so a crash halfway cannot lose the moment list the user just edited."""
+    """Atomic, so a crash halfway cannot lose the moment list the user just edited. The temporary name
+    is per process and thread: two writers of one file (a cancel arriving while the runner saves) must
+    not rename each other's half-written copy. The last one to finish wins."""
+    import threading
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}-{threading.get_ident()}.tmp"
     with open(tmp, "w") as f:
         json.dump(obj, f, indent=1)
     os.replace(tmp, path)

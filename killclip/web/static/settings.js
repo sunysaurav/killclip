@@ -1,5 +1,5 @@
-// Settings: folders, player name per game, default colour, and what this Mac has installed.
-import { errText, esc, gameLabel, gradeLabel, refreshState, state, tidy, toast } from "./core.js";
+// Settings: folders, player name per game, and what this Mac has installed.
+import { errText, esc, gameLabel, refreshState, state, tidy, toast } from "./core.js";
 
 export async function screenSettings(ctx) {
   let s = await ctx.api.get("/api/settings");
@@ -47,12 +47,6 @@ export async function screenSettings(ctx) {
           </section>
         </div>
         <div class="aside">
-          <section class="panel" aria-label="Colour">
-            <div class="th">Colour</div>
-            <div class="field"><label for="s-colour">Colour for cuts and montages</label>
-              <select id="s-colour">${st.grades.map((g) => `<option value="${esc(g)}"${g === s.colour ? " selected" : ""}>${esc(gradeLabel(g))}${g === "none" ? " (no grade)" : ""}</option>`).join("")}</select></div>
-            <div class="small dim">As recorded keeps the picture and its HDR or SDR tags exactly as the console wrote them. HDR to SDR for Shorts happens in Resolve's colour management, never a LUT.</div>
-          </section>
           <section class="panel" aria-label="Tools">
             <div class="th">Tools on this Mac</div>
             <dl class="facts">
@@ -75,7 +69,7 @@ export async function screenSettings(ctx) {
   }
 
   async function save() {
-    const body = { colour: ctx.q("#s-colour").value, players: {} };
+    const body = { players: {} };
     for (const el of ctx.qa("[data-player]")) if (!el.disabled) body.players[el.dataset.player] = el.value.trim();
     if (!s.locked?.input) body.input = ctx.q("#s-in").value.trim();
     if (!s.locked?.output) body.output = ctx.q("#s-out").value.trim();

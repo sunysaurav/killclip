@@ -8,8 +8,9 @@ import { screenExports } from "./exports.js";
 import { screenJobs } from "./jobs.js";
 import { screenLibrary } from "./library.js";
 import { screenRecording } from "./recording.js";
-import { screenMontage, screenShort, screenTrim } from "./screens.js";
+import { screenMontage, screenShort } from "./screens.js";
 import { screenSettings } from "./settings.js";
+import { screenTrim } from "./trim.js";
 
 const view = $("#view");
 

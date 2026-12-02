@@ -1,6 +1,6 @@
 // Recording: one recording's moments. Keep or drop, trim, cut the kept ones.
 // The whole-recording timeline and the preview player come with Step 1.
-import { errText, esc, fmt, gamePill, gradeOptions, state, toast } from "./core.js";
+import { errText, esc, fmt, gamePill, state, toast } from "./core.js";
 
 export async function screenRecording(ctx, pid) {
   let d = await ctx.api.get(`/api/projects/${encodeURIComponent(pid)}`);
@@ -19,8 +19,6 @@ export async function screenRecording(ctx, pid) {
       </div>
       <div class="grow"></div>
       <button type="button" id="redetect">Re-detect</button>
-      <label class="sr" for="grade">Colour for the cut</label>
-      <select id="grade" title="Colour for the cut">${gradeOptions()}</select>
       <button type="button" class="primary" id="cut">Cut kept clips</button>
     </header>
     <div id="banner"></div>
@@ -95,7 +93,7 @@ export async function screenRecording(ctx, pid) {
     const keep = d.moments.filter((m) => m.keep);
     if (!keep.length) return;
     await ctx.api.post("/api/jobs", { kind: "cut", project: pid,
-      args: { moments: keep, grade: ctx.q("#grade").value, edl: true, fcpxml: true } });
+      args: { moments: keep, edl: true, fcpxml: true } });
     toast({ title: `Cutting ${keep.length} clip${keep.length === 1 ? "" : "s"}`, detail: p.name, actions: [{ label: "Jobs", href: "#/jobs" }] });
   };
   ctx.on("job", (j) => { if (j.project === pid) render(); });

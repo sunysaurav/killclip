@@ -238,23 +238,43 @@ import hashlib  # noqa: E402
 
 from . import preview  # noqa: E402
 
-STRIP_PAD = 15.0          # the strip reaches this far past the clip, so a handle can be dragged outward
-
-
-@api.get("/api/projects/:pid/moments/:mid/strip")
-def moment_strip(req, pid, mid):
-    """The filmstrip window for one moment: where it starts and ends, and how many frames it holds."""
+@api.get("/api/projects/:pid/moments/:mid/trim")
+def moment_trim(req, pid, mid):
+    """Everything Trim needs to draw itself: the moment, every moment's range and kills for the
+    whole-recording strip, the detected window to reset to, and where a cut will be written. No
+    pictures: the page asks for those tile by tile."""
     p = _project(pid)
-    m = next((m for m in store.moments(pid) if str(m["id"]) == str(mid)), None)
+    ms = store.moments(pid)
+    m = next((m for m in ms if str(m["id"]) == str(mid)), None)
     if not m:
         raise HttpError(404, f"no moment {mid}")
-    dur = p.get("info", {}).get("duration") or media.probe(p["video"])["duration"]
-    t0 = max(0.0, (m["clip_start"] or m["start"]) - STRIP_PAD)
-    t1 = min(dur, (m["clip_end"] or m["end"]) + STRIP_PAD)
-    out = os.path.join(store.project_dir(pid), "strips", f"m{int(mid):02d}-{t0:.1f}-{t1:.1f}.jpg")
-    path, n = preview.filmstrip(p["video"], t0, t1, out)
-    return {"url": f"/media/file?path={quote(path)}", "t0": t0, "t1": t1, "frames": n,
-            "frame_w": preview.STRIP_W, "moment": m}
+    ev = store.read_json(os.path.join(store.project_dir(pid), "events.json"), {})
+    found = next((x for x in ev.get("moments", []) if str(x.get("id")) == str(mid)), {})
+    info = p.get("info") or media.probe(p["video"])
+    clip = next((c["path"] for c in store.artifacts(pid).get("clips", [])
+                 if c["name"].startswith(f"kill_{int(mid):02d}_") and c["name"].endswith(".mp4")), None)
+    return {"project": {"id": pid, "name": p["name"], "game": p["game"]}, "moment": m,
+            "moments": [{k: x[k] for k in ("id", "clip_start", "clip_end", "keep", "kill_times")} for x in ms],
+            "detected": {"clip_start": found.get("clip_start", m["clip_start"]),
+                         "clip_end": found.get("clip_end", m["clip_end"])},
+            "video": p["video"], "video_exists": os.path.exists(p["video"]),
+            "duration": info["duration"], "fps": info.get("fps"), "hdr": info.get("hdr"),
+            "out_dir": store.out_dir(pid), "clip": clip}
+
+
+@api.get("/api/tile")
+def strip_tile(req):
+    """One small frame of a video at t, for Trim's strips. Cached, so a strip is instant the second time."""
+    path = _checked(req.query.get("path"))
+    t = round(float(req.query.get("t") or 0.0), 1)
+    w = int(req.query.get("w") or 192)
+    w = max(64, min(480, w - w % 2))
+    try:
+        out = preview.tile(path, t, w)
+    except RuntimeError as e:
+        raise HttpError(500, f"no frame at {t}s: {e}")
+    req.handler.file(out, "image/jpeg")
+    return True
 
 
 @api.get("/api/still")

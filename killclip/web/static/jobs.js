@@ -6,7 +6,7 @@ const FINISHED = ["done", "failed", "cancelled"];
 function summary(j) {
   const a = j.args || {};
   if (j.kind === "detect") return a.no_ocr ? "find moments, names off" : "find moments";
-  if (j.kind === "cut") return `${a.moments?.length || 0} clip${a.moments?.length === 1 ? "" : "s"} · ${gradeLabel(a.grade || "none")}${a.fcpxml ? " · FCPXML" : ""}`;
+  if (j.kind === "cut") return `${a.moments?.length || 0} clip${a.moments?.length === 1 ? "" : "s"}${a.grade && a.grade !== "none" ? " · " + gradeLabel(a.grade) : ""}${a.fcpxml ? " · FCPXML" : ""}`;
   if (j.kind === "short") return a.title || "untitled";
   if (j.kind === "beatsync") return `${a.projects?.length || 0} recording${a.projects?.length === 1 ? "" : "s"} · ${a.style || ""}`;
   if (j.kind === "captions") return "read the game's subtitles";

@@ -1,116 +1,7 @@
-// Trim, Short and Montage, on the new frame. Their redesigns come later (Trim with Battlefield,
-// Short with GTA, Montage with Marvel Rivals); here they only stop sharing element ids and stop
-// writing into screens they no longer own. Every lookup goes through ctx.q, scoped to this screen.
-import { errText, esc, fmt, gradeOptions, state, toast, waitForJob } from "./core.js";
-
-// ---- Trim: one moment, a filmstrip, two handles ---------------------------------------------
-export async function screenTrim(ctx, pid, mid) {
-  const s = await ctx.api.get(`/api/projects/${encodeURIComponent(pid)}/moments/${encodeURIComponent(mid)}/strip`);
-  if (!ctx.alive()) return;
-  const q = ctx.q;
-  const m = s.moment;
-  const span = s.t1 - s.t0;
-  let tIn = m.clip_start, tOut = m.clip_end;
-
-  ctx.root.innerHTML = `
-    <nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Library</a><span>/</span>
-      <a href="#/p/${encodeURIComponent(pid)}">${esc(pid)}</a><span>/</span><span style="color:var(--ink)">Trim: moment ${esc(m.id)}</span></nav>
-    <header class="head"><h1>Trim</h1>
-      <span class="dim">${esc(m.labels?.join(", ") || `${m.kills} kill${m.kills === 1 ? "" : "s"}`)}</span>
-      <div class="grow"></div>
-      <a class="btn quiet" href="#/p/${encodeURIComponent(pid)}">Back to moments</a></header>
-    <div class="trim">
-      <div>
-        <div class="peek" id="peek"></div>
-        <div class="readout"><span>in <b id="r-in"></b></span><span>out <b id="r-out"></b></span>
-          <span>length <b id="r-len"></b></span><span>at <b id="r-at">–</b></span></div>
-        <label>Colour <select id="grade">${gradeOptions()}</select></label>
-        <div class="row"><button class="primary" id="cut">Cut this clip</button>
-          <button id="save">Save in/out</button><span class="hint" id="msg"></span></div>
-      </div>
-      <div><p class="hint">Drag the pink handles. Cyan marks are the kills the detector found.
-        Hover anywhere to see that frame. (Trimming anywhere in the recording comes in Step 1.)</p>
-        <div id="result"></div></div>
-    </div>
-    <div class="stripwrap"><div class="strip" id="strip">
-      <img src="${esc(s.url)}" id="stripimg" alt="">
-      <div class="shade" id="shade-l"></div><div class="shade" id="shade-r"></div>
-      ${(m.kill_times || []).map((t) => `<div class="tick" style="left:${((t - s.t0) / span) * 100}%"></div>`).join("")}
-      <div class="handle" id="h-in"></div><div class="handle" id="h-out"></div>
-      <div class="cursor" id="cur"></div>
-    </div></div>`;
-
-  const strip = q("#strip"), img = q("#stripimg"), peek = q("#peek");
-  img.onload = () => {
-    if (!ctx.alive()) return;
-    strip.style.width = img.naturalWidth + "px";
-    peek.style.backgroundImage = `url(${s.url})`;
-    peek.style.backgroundSize = `${s.frames * 480}px 270px`;
-    showAt(m.kill_times?.[0] ?? m.start);
-    layout();
-    q("#h-in").scrollIntoView({ inline: "center", block: "nearest" });
-  };
-
-  const tAt = (x) => s.t0 + Math.max(0, Math.min(1, x / strip.clientWidth)) * span;
-  const xAt = (t) => ((t - s.t0) / span) * 100;
-  function showAt(t) {
-    const i = Math.max(0, Math.min(s.frames - 1, Math.floor(((t - s.t0) / span) * s.frames)));
-    peek.style.backgroundPosition = `-${i * 480}px 0`;
-    q("#r-at").textContent = t.toFixed(1) + "s";
-    q("#cur").style.left = xAt(t) + "%";
-  }
-  function layout() {
-    q("#h-in").style.left = xAt(tIn) + "%";
-    q("#h-out").style.left = xAt(tOut) + "%";
-    q("#shade-l").style.cssText = `left:0;width:${xAt(tIn)}%`;
-    q("#shade-r").style.cssText = `left:${xAt(tOut)}%;right:0`;
-    q("#r-in").textContent = fmt.tenth(tIn);
-    q("#r-out").textContent = fmt.tenth(tOut);
-    q("#r-len").textContent = (tOut - tIn).toFixed(1) + "s";
-  }
-
-  let drag = null;
-  strip.addEventListener("pointerdown", (e) => {
-    if (e.target.id === "h-in") drag = "in";
-    else if (e.target.id === "h-out") drag = "out";
-    else return;
-    strip.setPointerCapture(e.pointerId);
-  });
-  strip.addEventListener("pointermove", (e) => {
-    const x = e.clientX - strip.getBoundingClientRect().left;
-    const t = Math.round(tAt(x) * 10) / 10;
-    showAt(t);
-    if (drag === "in") tIn = Math.min(t, tOut - 0.5);
-    if (drag === "out") tOut = Math.max(t, tIn + 0.5);
-    if (drag) layout();
-  });
-  strip.addEventListener("pointerup", () => { drag = null; });
-
-  const save = () => ctx.api.put(`/api/projects/${encodeURIComponent(pid)}/moments/${encodeURIComponent(mid)}`, { clip_start: tIn, clip_end: tOut });
-  q("#save").onclick = async () => { await save(); q("#msg").textContent = "saved"; };
-  q("#cut").onclick = async () => {
-    try {
-      await save();
-      q("#cut").disabled = true;
-      q("#msg").textContent = "cutting… (it keeps going if you leave this screen)";
-      const job = await ctx.api.post("/api/jobs", { kind: "cut", project: pid,
-        args: { moments: [{ ...m, clip_start: tIn, clip_end: tOut }], grade: q("#grade").value } });
-      const done = await waitForJob(job.id, ctx.signal);
-      if (!ctx.alive()) return;
-      q("#cut").disabled = false;
-      if (done.state !== "done") { q("#msg").textContent = done.error || done.state; return; }
-      const path = done.result.clips[0];
-      q("#msg").textContent = "done";
-      q("#result").innerHTML = `<video class="result" controls src="/media/file?path=${encodeURIComponent(path)}"></video>
-        <p class="hint mono">${esc(path)}</p>
-        <a class="btn sm" href="#/short?clip=${encodeURIComponent(path)}">Make a Short from this</a>`;
-    } catch (e) {
-      if (e.name === "AbortError" || !ctx.alive()) return;
-      q("#cut").disabled = false;
-      q("#msg").textContent = errText(e);
-    }
-  };
-}
+// Short and Montage, on the new frame. Their redesigns come later (Short with GTA, Montage with
+// Marvel Rivals); here they only stop sharing element ids and stop writing into screens they no
+// longer own. Every lookup goes through ctx.q, scoped to this screen. Trim is in trim.js.
+import { errText, esc, fmt, state, toast, waitForJob } from "./core.js";
 
 // ---- Short: title, captions, a phone-shaped preview (replaced by Build in Resolve in Step 2) ----
 export async function screenShort(ctx, clipFromUrl) {
@@ -278,7 +169,6 @@ export async function screenMontage(ctx) {
         <label>Beats per kill <input id="bpk" type="number" min="1" max="8" value="4"></label>
         <label>Start this far into the track (seconds) <input id="mstart" type="number" min="0" step="1" placeholder="0"></label>
         <label>Streak gap (seconds) <input id="gap" type="number" min="0" step="1" value="6"></label>
-        <label>Colour <select id="grade">${gradeOptions()}</select></label>
         <div class="row"><button id="plan">Plan</button>
           <button class="primary" id="render" disabled>Render</button><span class="hint" id="msg"></span></div>
       </div>
@@ -331,7 +221,7 @@ export async function screenMontage(ctx) {
     try {
       const job = await ctx.api.post("/api/jobs", { kind: "beatsync", project: null, args: {
         projects: b.projects, music: b.music, style: b.style, beats_per_kill: b.beats_per_kill,
-        music_start: b.music_start, streak_gap: b.streak_gap, grade: q("#grade").value } });
+        music_start: b.music_start, streak_gap: b.streak_gap } });
       const done = await waitForJob(job.id, ctx.signal);
       if (!ctx.alive()) return;
       q("#render").disabled = false;

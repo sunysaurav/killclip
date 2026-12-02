@@ -44,8 +44,9 @@ def _cfg(project):
 
 
 def _colour(args):
-    from . import settings
-    return args.get("grade") or settings.load()["colour"]
+    """Always as recorded: the UI never grades (the user's rule). Even a retried old job that asked for
+    a grade is cut as recorded. The CLI's --grade is untouched."""
+    return "none"
 
 
 def do_detect(job, project, cfg, args):
@@ -59,7 +60,7 @@ def do_detect(job, project, cfg, args):
     say(t="stage", stage="thumbs", total=len(ms))
     thumbs = os.path.join(os.getcwd(), "thumbs")
     os.makedirs(thumbs, exist_ok=True)
-    vf = grade.filters(info, "natural") + "scale=480:-2"
+    vf = "scale=480:-2," + grade.filters(info, "natural") + "null"     # shrink first: the LUT is slow on 4K
     for i, m in enumerate(ms, 1):
         dst = os.path.join(thumbs, f"m{m['id']:02d}.jpg")
         try:

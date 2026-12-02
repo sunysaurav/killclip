@@ -82,6 +82,7 @@ class Registry:
             job = store.read_json(os.path.join(root, jid, "job.json"))
             if not job or job.get("id") != jid:
                 continue
+            self.jobs[jid] = job
             if job.get("state") in ("queued", "running"):
                 job.update(state="failed", finished=job.get("finished") or time.time(),
                            error="Interrupted: the server stopped while this job was queued or running")
@@ -89,7 +90,6 @@ class Registry:
                 self._save(job)
             elif job.get("state") == "failed" and not job.get("hint"):
                 job["hint"] = hint(job.get("error"), job.get("trace"))     # jobs from before hints existed
-            self.jobs[jid] = job
 
     # ---- subscribers -----------------------------------------------------------------------
     def subscribe(self):
@@ -184,14 +184,18 @@ class Registry:
         return os.path.join(store.work(), "jobs", jid)
 
     def _save(self, job):
+        if job["id"] not in self.jobs:            # cleared meanwhile: its folder is gone on purpose
+            return
         store.write_json(os.path.join(self._job_dir(job["id"]), "job.json"), job)
 
     def _finish(self, job, state, error=None):
-        job["state"] = state
-        job["error"] = error
-        job["hint"] = hint(error, job.get("trace")) if state == "failed" else None
-        job["finished"] = time.time()
-        self._save(job)
+        # On disk first, then visible as finished: Clear finished only takes finished jobs, so it can
+        # never remove a folder this is still writing into.
+        final = dict(job, state=state, error=error, finished=time.time(),
+                     hint=hint(error, job.get("trace")) if state == "failed" else None)
+        self._save(final)
+        with self.lock:
+            job.update(final)
         self._emit("job", job)
 
     def _worker_loop(self):

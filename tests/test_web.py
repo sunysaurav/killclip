@@ -107,22 +107,21 @@ def main():
     # the page, its modules, and the state it boots from
     status, page = call("GET", "/")
     assert status == 200 and b"/static/app.js" in page
-    for js in ("app.js", "core.js", "library.js", "recording.js", "jobs.js", "exports.js", "settings.js", "screens.js"):
+    for js in ("app.js", "core.js", "library.js", "recording.js", "trim.js", "jobs.js", "exports.js",
+               "settings.js", "screens.js"):
         assert call("GET", f"/static/{js}", raw=True)[0] == 200, js
     status, st = call("GET", "/api/state")
     assert status == 200 and st["caps"]["encoder"] and "slowmo" in st["styles"], st["caps"]
-    assert st["settings"]["colour"] == "none", st["settings"]
+    assert "colour" not in st["settings"], st["settings"]          # no colour choice: always as recorded
 
     # settings: the environment fixes both folders here, so they are read-only; the rest is saved
     _, s = call("GET", "/api/settings")
     assert s["locked"] == {"input": "KILLCLIP_VIDEOS", "output": "KILLCLIP_OUT"}, s
     assert s["output"] == os.environ["KILLCLIP_OUT"], s
     assert call("PUT", "/api/settings", {"output": "/tmp"})[0] == 400
-    assert call("PUT", "/api/settings", {"colour": "calm"})[0] == 400
-    status, s = call("PUT", "/api/settings", {"players": {"marvel-rivals": " Tunmun ", "gta": ""}, "colour": "natural"})
-    assert status == 200 and s["players"] == {"marvel-rivals": "Tunmun"} and s["colour"] == "natural", s
-    assert json.load(open(os.path.join(store.work(), "settings.json")))["colour"] == "natural"
-    call("PUT", "/api/settings", {"colour": "none"})
+    status, s = call("PUT", "/api/settings", {"players": {"marvel-rivals": " Tunmun ", "gta": ""}, "colour": "vivid"})
+    assert status == 200 and s["players"] == {"marvel-rivals": "Tunmun"} and "colour" not in s, s
+    assert json.load(open(os.path.join(store.work(), "settings.json"))) == {"players": {"marvel-rivals": "Tunmun"}}
 
     # the picker sees the fixture; the guard refuses other hosts, cross-site writes and other folders
     _, b = call("GET", f"/api/browse?path={os.path.join(ROOT, 'tests')}")
@@ -166,11 +165,24 @@ def main():
     assert not got[2]["keep"] and (got[1]["clip_start"], got[1]["clip_end"]) == (8.0, 15.0), got
     assert json.load(open(os.path.join(pd, "events.json")))["moments"][0]["clip_start"] == 7.0
 
-    # filmstrip: one frame per half second, side by side
-    _, s = call("GET", f"/api/projects/{pid}/moments/1/strip")
-    assert s["frames"] == round((s["t1"] - s["t0"]) * 2), s
-    w, _ = Image.open(s["url"].split("path=", 1)[1]).size
-    assert w == s["frames"] * s["frame_w"], (w, s)
+    # Trim: the moment, the detected window (edits do not change it), every kill, where the cut goes
+    _, tr = call("GET", f"/api/projects/{pid}/moments/1/trim")
+    assert (tr["moment"]["clip_start"], tr["detected"]["clip_start"]) == (8.0, 7.0), tr
+    assert tr["duration"] > 50 and tr["video_exists"] and len(tr["moments"]) == 3, tr
+    assert sorted(t for x in tr["moments"] for t in x["kill_times"]) == [12.0, 27.5, 28.4, 45.0], tr["moments"]
+    assert tr["out_dir"].startswith(os.environ["KILLCLIP_OUT"]), tr["out_dir"]
+    # strip tiles: one small frame each, cached, the asked width; and a still for the composer
+    t0 = time.time()
+    status, jpg, _ = call("GET", f"/api/tile?path={quote(FIX)}&t=12.04&w=192", raw=True)
+    assert status == 200 and jpg[:2] == b"\xff\xd8", status
+    tile_path = os.path.join(store.work(), "cache", "tiles")
+    cached = [os.path.join(dp, f) for dp, _, fs in os.walk(tile_path) for f in fs]
+    assert len(cached) == 1 and cached[0].endswith("192-0000120.jpg"), cached
+    assert Image.open(cached[0]).size[0] == 192
+    assert call("GET", f"/api/tile?path={quote(FIX)}&t=12.0&w=192", raw=True)[0] == 200    # served from cache
+    assert len([f for _, _, fs in os.walk(tile_path) for f in fs]) == 1
+    assert call("GET", f"/api/tile?path={quote(FIX)}&t=9999&w=192", raw=True)[0] == 200    # clamped to the end
+    assert call("GET", "/api/tile?path=/etc/hosts&t=1", raw=True)[0] == 403
     status, jpg, _ = call("GET", f"/api/still?path={FIX}&t=12", raw=True)
     assert status == 200 and jpg[:2] == b"\xff\xd8", status
 
@@ -230,6 +242,9 @@ def main():
     assert os.path.exists(os.path.join(store.work(), "jobs", bad["id"], "log.txt"))
     status, again = call("POST", f"/api/jobs/{bad['id']}/retry")
     assert status == 200 and again["id"] != bad["id"] and again["kind"] == "captions", again
+    t0 = time.time()
+    while call("GET", f"/api/jobs/{again['id']}")[1]["job"]["state"] in ("queued", "running") and time.time() - t0 < 60:
+        time.sleep(0.3)
 
     # jobs survive a restart: a fresh registry reads them back, and one cut off mid-run is failed
     ghost = os.path.join(store.work(), "jobs", "20260101-000000-detect-dead")

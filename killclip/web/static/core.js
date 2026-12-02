@@ -96,12 +96,7 @@ export const gameLabel = (g) => GAME_LABEL[g] || g || "Unknown game";
 export const gamePill = (g) => `<span class="pill g-${esc(g)}">${esc(gameLabel(g))}</span>`;
 
 const GRADE_LABEL = { none: "As recorded", natural: "Natural SDR", vivid: "Vivid SDR" };
-export const gradeLabel = (g) => GRADE_LABEL[g] || g;
-export function gradeOptions(selected) {
-  const sel = selected || state.server?.settings?.colour || "none";
-  return (state.server?.grades || ["none"]).map((g) =>
-    `<option value="${esc(g)}"${g === sel ? " selected" : ""}>${esc(gradeLabel(g))}</option>`).join("");
-}
+export const gradeLabel = (g) => GRADE_LABEL[g] || g;     // only for old jobs that asked for a grade
 
 const KIND_LABEL = { detect: "Detect", cut: "Cut", captions: "Read captions", short: "Short",
   beatsync: "Montage", montage: "Montage", thumbs: "Thumbnails" };

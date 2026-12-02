@@ -1,7 +1,8 @@
 """The UI's settings: one JSON file, work/settings.json.
 
-Four things today: where recordings are read from, where everything made is written, the player
-name per game, and the colour exports get by default. Environment variables win over the file, so a
+Three things today: where recordings are read from, where everything made is written, and the player
+name per game. There is no colour setting: the UI cuts everything as recorded (the user's rule, 2 Dec
+2026); the CLI's --grade is still there for anyone who wants it. Environment variables win over the file, so a
 shell that sets $KILLCLIP_OUT keeps working exactly as before; those values show in the page as
 read-only.
 
@@ -11,7 +12,7 @@ environment. That keeps the library free of any knowledge of this file.
 """
 import os
 
-from .. import grade, paths
+from .. import paths
 from . import store
 
 ENV = {"input": "KILLCLIP_VIDEOS", "output": "KILLCLIP_OUT"}
@@ -25,7 +26,7 @@ def default_output():
 
 def defaults():
     return {"input": os.path.join(default_output(), "Recordings"), "output": default_output(),
-            "players": {}, "colour": "none"}
+            "players": {}}
 
 
 def path():
@@ -52,7 +53,7 @@ def save(patch):
     """Merge `patch` into the file. Raises ValueError for a value it cannot take."""
     cur = store.read_json(path(), {})
     for k, v in patch.items():
-        if k not in ("input", "output", "players", "colour"):
+        if k not in ("input", "output", "players"):
             continue
         if k in ENV and _SHELL[k] and v not in (None, "", _SHELL[k]):
             raise ValueError(f"{k} is set by ${ENV[k]}; change it there")
@@ -60,8 +61,6 @@ def save(patch):
             v = os.path.expanduser(str(v or "").strip())
             if v and not os.path.isdir(v):
                 raise ValueError(f"no such folder: {v}")
-        if k == "colour" and v not in grade.GRADES:
-            raise ValueError(f"colour must be one of {', '.join(grade.GRADES)}")
         if k == "players":
             v = {g: str(n).strip() for g, n in (v or {}).items() if str(n).strip()}
         cur[k] = v
