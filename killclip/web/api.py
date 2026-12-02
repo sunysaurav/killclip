@@ -166,17 +166,23 @@ def delete_project(req, pid):
 
 @api.put("/api/projects/:pid/moments/:mid")
 def edit_moment(req, pid, mid):
+    """Keep, title, in/out, or merge_mode ("span" or "join") on a merge. "part": true edits one moment
+    inside a merge on its own."""
     _project(pid)
-    return store.edit(pid, mid, req.body)
+    try:
+        return store.edit(pid, mid, req.body, part=bool(req.body.get("part")))
+    except ValueError as e:
+        raise HttpError(400, str(e))
 
 
 @api.post("/api/projects/:pid/merge")
 def merge_moments(req, pid):
-    """Several moments of one mission into one clip: from the first picked to the last, with every
-    moment in between."""
+    """Several moments of one mission into one clip, with every moment in between: "span" (default)
+    cuts the full recording from the first to the last, "join" only the moments, back to back."""
     _project(pid)
     try:
-        return {"moment": store.merge(pid, req.body.get("ids") or []), "moments": store.moments(pid)}
+        m = store.merge(pid, req.body.get("ids") or [], req.body.get("mode") or "span")
+        return {"moment": m, "moments": store.moments(pid)}
     except ValueError as e:
         raise HttpError(400, str(e))
 
@@ -265,12 +271,13 @@ def moment_trim(req, pid, mid):
     pictures: the page asks for those tile by tile."""
     p = _project(pid)
     ms = store.moments(pid)
-    m = next((m for m in ms if str(m["id"]) == str(mid)), None)
+    part = req.query.get("part") == "1"           # one moment inside a merge, on its own
+    m = store.moment(pid, mid, part=part)
     if not m:
         raise HttpError(404, f"no moment {mid}")
     info = p.get("info") or media.probe(p["video"])
-    name = f"kill_{int(m['id']):02d}_{int(m['start']):05d}s_x{m.get('kills', 1)}.mp4"     # as worker.do_cut names it
-    clip = next((c["path"] for c in store.artifacts(pid).get("clips", []) if c["name"] == name), None)
+    clip = None if part else next((c["path"] for c in store.artifacts(pid).get("clips", [])
+                                   if c["name"] == m["file"]), None)
     return {"project": {"id": pid, "name": p["name"], "game": p["game"]}, "moment": m,
             "moments": [{k: x[k] for k in ("id", "clip_start", "clip_end", "keep", "kill_times")} for x in ms],
             "detected": m["detected"],

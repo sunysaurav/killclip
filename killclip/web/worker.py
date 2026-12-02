@@ -79,14 +79,17 @@ def do_cut(job, project, cfg, args):
     out_dir = args.get("out_dir") or store.out_dir(project["id"])
     os.makedirs(out_dir, exist_ok=True)
     ms = [m for m in args["moments"]]
+    vertical = args.get("vertical", False)
+    # a merge cut as its moments only: its pieces, each with its own in and out, joined with hard cuts
+    pieces = lambda m: m.get("parts") if m.get("merged") and m.get("merge_mode") == "join" and not vertical else None
     say(t="stage", stage="cut", total=len(ms))
     written = []
     for i, m in enumerate(ms, 1):
-        name = f"kill_{m['id']:02d}_{int(m['start']):05d}s_x{m.get('kills', 1)}" \
-               f"{'_v' if args.get('vertical') else ''}.mp4"
-        dst = os.path.join(out_dir, name)
-        cut.cut_clip(video, m["clip_start"], m["clip_end"], dst, info,
-                     args.get("vertical", False), _colour(args))
+        dst = os.path.join(out_dir, store.clip_name(m, vertical))
+        if pieces(m):
+            cut.cut_parts(video, [(p["clip_start"], p["clip_end"]) for p in pieces(m)], dst, info, _colour(args))
+        else:
+            cut.cut_clip(video, m["clip_start"], m["clip_end"], dst, info, vertical, _colour(args))
         written.append(dst)
         say(t="artifact", kind="clip", path=dst, moment=m["id"])
         say(t="progress", stage="cut", done=i, total=len(ms))
@@ -94,14 +97,24 @@ def do_cut(job, project, cfg, args):
         timeline = os.path.join(out_dir, "kills.fcpxml")
         # the page sends moments without their kill events; the markers come from events.json
         found = {m["id"]: m.get("events", []) for m in detect.read(os.path.join(os.getcwd(), "events.json"))["moments"]}
-        # a merged moment carries the kills of every member
-        full = [dict(m, events=m.get("events") or [e for x in m.get("members") or [m["id"]] for e in found.get(x, [])])
-                for m in ms]
-        cut.write_fcpxml(timeline, list(zip(written, full)), os.path.splitext(os.path.basename(video))[0])
+        items = []
+        for path, m in zip(written, ms):
+            if pieces(m):                  # one timeline clip per moment, all pointing into the joined file
+                at = 0.0
+                for p in pieces(m):
+                    n = p["clip_end"] - p["clip_start"]
+                    items.append((path, {"clip_start": p["clip_start"], "clip_end": p["clip_end"],
+                                         "events": found.get(p["id"], []), "clip_name": f"moment {p['id']}"}, (at, n)))
+                    at += n
+            else:                          # a full-span merge carries the kills of every member
+                items.append((path, dict(m, events=m.get("events") or
+                                         [e for x in m.get("members") or [m["id"]] for e in found.get(x, [])])))
+        cut.write_fcpxml(timeline, items, os.path.splitext(os.path.basename(video))[0])
         say(t="artifact", kind="timeline", path=timeline)
     if args.get("edl"):
         edl = os.path.join(out_dir, "kills.edl")
-        cut.write_edl(edl, ms, info["fps"], os.path.basename(video))
+        flat = [p for m in ms for p in (pieces(m) or [m])]        # an EDL event per piece of the recording
+        cut.write_edl(edl, flat, info["fps"], os.path.basename(video))
         say(t="artifact", kind="edl", path=edl)
     return {"clips": written, "timeline": timeline if args.get("fcpxml") and written else None}
 

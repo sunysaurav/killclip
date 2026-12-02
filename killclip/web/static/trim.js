@@ -20,13 +20,27 @@ function parseTime(s) {                  // "31:16.8", "1:02:03.4" or plain seco
   return nums.reduce((a, b) => a * 60 + b, 0);
 }
 
-export async function screenTrim(ctx, pid, mid) {
-  const d = await ctx.api.get(`/api/projects/${encodeURIComponent(pid)}/moments/${encodeURIComponent(mid)}/trim`);
+// part: one moment inside a moments-only merge, trimmed on its own (its in and out are its own; the
+// merge is cut from the Recording page).
+export async function screenTrim(ctx, pid, mid, part = false) {
+  const d = await ctx.api.get(`/api/projects/${encodeURIComponent(pid)}/moments/${encodeURIComponent(mid)}/trim${part ? "?part=1" : ""}`);
   if (!ctx.alive()) return;
   const q = ctx.q, m = d.moment, dur = d.duration, video = d.video;
+  const back = `#/p/${encodeURIComponent(pid)}`;
+  if (!part && m.merged && m.merge_mode === "join") {        // nothing to trim as a whole: trim its moments
+    ctx.root.innerHTML = `
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Library</a><span>/</span><a href="${back}">${esc(d.project.name)}</a></nav>
+      <div class="panel"><div class="th">Moments only</div>
+        <div>This merged clip joins ${m.parts.length} moments back to back. Trim each one:</div>
+        ${m.parts.map((x, i) => `<div class="toolbar"><span class="mono">${i + 1}. ${tc(x.clip_start)} to ${tc(x.clip_end)}</span>
+          <a class="btn sm" href="#/p/${encodeURIComponent(pid)}/m/${encodeURIComponent(x.id)}?part=1">Trim</a></div>`).join("")}
+        <div class="small dim">Or switch it to the full recording on the Recording page to trim it as one piece.</div>
+        <div><a class="btn" href="${back}">Back to moments</a></div></div>`;
+    return;
+  }
   const kills = d.moments.flatMap((x) => x.kill_times || []).filter((t) => t != null);
   const label = m.labels?.length ? m.labels.join(", ") : `${m.kills} kill${m.kills === 1 ? "" : "s"}`;
-  const clipName = `kill_${String(m.id).padStart(2, "0")}_${String(Math.floor(m.start)).padStart(5, "0")}s_x${m.kills ?? 1}.mp4`;
+  const clipName = m.file;                // the server names it, exactly as the cut will
   let tIn = m.clip_start, tOut = m.clip_end;
   let saved = [tIn, tOut];
   let zoom = [0, dur];
@@ -43,7 +57,7 @@ export async function screenTrim(ctx, pid, mid) {
   ctx.root.innerHTML = `
     <nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Library</a><span>/</span>
       <a href="#/p/${encodeURIComponent(pid)}">${esc(d.project.name)}</a><span>/</span>
-      <span style="color:var(--ink)">Trim: moment ${esc(m.id)}</span></nav>
+      <span style="color:var(--ink)">Trim: moment ${esc(m.id)}${part ? " (in a merged clip)" : ""}</span></nav>
     <header class="head">
       <div class="titles"><h1>Trim</h1>
         <div class="dim">${esc(label)} at ${tc(m.start)}. In and out can sit anywhere in the ${fmt.time(dur)}: drag the pink handles, type a time, or press I and O while it plays.</div></div>
@@ -51,7 +65,7 @@ export async function screenTrim(ctx, pid, mid) {
       <a class="btn quiet" href="#/p/${encodeURIComponent(pid)}">Back to moments</a>
       <span class="small dim" id="savestate"></span>
       <button type="button" id="save">Save</button>
-      <button type="button" class="primary" id="cut"${d.video_exists ? "" : " disabled"}>Cut clip</button>
+      ${part ? "" : `<button type="button" class="primary" id="cut"${d.video_exists ? "" : " disabled"}>Cut clip</button>`}
     </header>
     ${d.video_exists ? "" : `<div class="banner warn"><span class="dot" style="background:var(--warn)"></span>
       <div class="grow">The recording is not at <span class="mono">${esc(tidy(video))}</span>. Put it back to play and cut it.</div></div>`}
@@ -86,12 +100,14 @@ export async function screenTrim(ctx, pid, mid) {
           <div><button type="button" class="sm quiet" id="reset">Reset to detected (${tc(d.detected.clip_start)} to ${tc(d.detected.clip_end)})</button></div>
           <div class="small dim">Keys: Space plays, I and O set in and out at the playhead, arrows step 1 s (Shift: 0.1 s).</div>
         </div>
-        <div class="panel tight">
+        ${part ? `<div class="panel tight"><div class="th">Part of a merged clip</div>
+          <div class="small dim">This moment plays inside a moments-only clip. Save its in and out here, then cut the merged clip from the Recording page.</div>
+          <div><a class="btn sm" href="${back}">Back to the merged clip</a></div></div>` : `<div class="panel tight">
           <div class="th">Output</div>
           <div class="small dim">Cut as recorded: the same picture, with the recording's own ${d.hdr ? "HDR" : "SDR"} colour.</div>
           <div class="small dim">Will write</div>
           <div class="mono small wrap">${esc(tidy(d.out_dir + "/" + clipName))}</div>
-        </div>
+        </div>`}
         <div id="last"></div>
       </aside>
     </div>`;
@@ -312,7 +328,7 @@ export async function screenTrim(ctx, pid, mid) {
 
   // ---- save and cut -------------------------------------------------------------------------------
   const save = async () => {
-    await ctx.api.put(`/api/projects/${encodeURIComponent(pid)}/moments/${encodeURIComponent(mid)}`, { clip_start: tIn, clip_end: tOut });
+    await ctx.api.put(`/api/projects/${encodeURIComponent(pid)}/moments/${encodeURIComponent(mid)}`, { clip_start: tIn, clip_end: tOut, part });
     saved = [tIn, tOut];
     fields();
   };
@@ -326,7 +342,7 @@ export async function screenTrim(ctx, pid, mid) {
   }
   if (d.clip) showLast(d.clip);
 
-  q("#cut").onclick = async () => {
+  if (q("#cut")) q("#cut").onclick = async () => {
     const btn = q("#cut");
     btn.disabled = true;
     q("#last").innerHTML = `<div class="panel tight"><div class="loading" style="padding:0"><span class="spin"></span>Cutting ${(tOut - tIn).toFixed(1)} s… it keeps going if you leave.</div></div>`;

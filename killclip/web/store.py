@@ -154,59 +154,133 @@ def update_project(pid, patch):
     return rec
 
 
+MERGE_MODES = ("span", "join")      # full recording from first to last, or the moments only, back to back
+
+
+def clip_name(m, vertical=False):
+    """The file a cut of moment `m` writes. A merge cut as its moments only has its own name, so it never
+    overwrites the full-recording cut of the same merge: switching back and forth keeps both."""
+    join = m.get("merged") and m.get("merge_mode") == "join"
+    return (f"kill_{int(m['id']):02d}_{int(m['start']):05d}s_x{m.get('kills', 1)}"
+            f"{'_moments' if join else ''}{'_v' if vertical else ''}.mp4")
+
+
+def _own(x, edits):
+    """One detector moment with its own trim only."""
+    e = edits.get(str(x.get("id")), {})
+    return {"id": x.get("id"), "clip_start": e.get("clip_start", x.get("clip_start")),
+            "clip_end": e.get("clip_end", x.get("clip_end")), "kills": x.get("kills", 0),
+            "kill_times": sorted(v.get("t") for v in x.get("events", []) if v.get("t") is not None)}
+
+
+def _parts(own):
+    """A merge's moments in play order, each with its own in and out. Overlaps are cut away so no
+    footage plays twice when they are joined; a moment left shorter than 0.1 s drops out."""
+    out = []
+    for p in sorted(own, key=lambda p: p["clip_start"]):
+        p = dict(p)
+        if out and p["clip_start"] < out[-1]["clip_end"]:
+            p["clip_start"] = out[-1]["clip_end"]
+        if p["clip_end"] - p["clip_start"] >= 0.1:
+            out.append(p)
+    return out
+
+
+def _row(group, edits):
+    """One moment as the page and the cut see it: a detector moment, or a merge of several, with the
+    user's edits laid over. A merge carries both of its forms (`span` and the joined `parts`) and
+    `merge_mode` says which one it is cut as."""
+    first = group[0]
+    e = edits.get(str(first.get("id")), {})
+    own = [_own(x, edits) for x in group]
+    merged = len(group) > 1
+    scores = [x["score"] for x in group if x.get("score") is not None]
+    row = {
+        "id": first.get("id"), "start": min(x.get("start") for x in group), "end": max(x.get("end") for x in group),
+        "kills": sum(x.get("kills", 0) for x in group),
+        "victims": [v for x in group for v in x.get("victims", [])],
+        "labels": list(dict.fromkeys(lab for x in group for lab in x.get("labels", []))),
+        "sources": list(dict.fromkeys(s for x in group for s in x.get("sources", []))),
+        "score": max(scores) if scores else None,
+        "detected": {"clip_start": min(x.get("clip_start") for x in group),
+                     "clip_end": max(x.get("clip_end") for x in group)},
+        "keep": e.get("keep", True), "title": e.get("title", ""),
+        "members": [x.get("id") for x in group], "merged": merged,
+        "kill_times": sorted(t for o in own for t in o["kill_times"]),
+    }
+    if merged:
+        mode = e.get("merge_mode", "span")
+        parts = _parts(own)
+        span = {"clip_start": e.get("merged_start", min(o["clip_start"] for o in own)),
+                "clip_end": e.get("merged_end", max(o["clip_end"] for o in own))}
+        joined = round(sum(p["clip_end"] - p["clip_start"] for p in parts), 3)
+        row.update(merge_mode=mode, parts=parts, span=span, joined_length=joined)
+        if mode == "join":
+            row.update(clip_start=parts[0]["clip_start"], clip_end=parts[-1]["clip_end"], length=joined)
+        else:
+            row.update(clip_start=span["clip_start"], clip_end=span["clip_end"],
+                       length=round(span["clip_end"] - span["clip_start"], 3))
+    else:
+        o = own[0]
+        row.update(clip_start=o["clip_start"], clip_end=o["clip_end"], length=round(o["clip_end"] - o["clip_start"], 3))
+    row["file"] = clip_name(row)
+    return row
+
+
+def _load(pid):
+    d = project_dir(pid)
+    return read_json(os.path.join(d, "events.json"), {}), read_json(os.path.join(d, "edits.json"), {})
+
+
 def moments(pid):
     """The detector's moments with the user's edits laid over them.
 
     Merged moments (a mission the detector found as several short moments) show as one: it keeps its
-    first member's id, spans all of them, and lists them in `members`. The merge lives in edits.json
-    on that first member (`merged`: member ids); events.json is never touched, so Split restores them.
+    first member's id and lists them all in `members`. The merge lives in edits.json on that first
+    member (`merged`, `merge_mode`, `merged_start`/`merged_end`); events.json is never touched, so Split
+    restores every moment as it was.
     """
-    d = project_dir(pid)
-    ev = read_json(os.path.join(d, "events.json"), {})
-    edits = read_json(os.path.join(d, "edits.json"), {})
+    ev, edits = _load(pid)
     found = {str(m.get("id")): m for m in ev.get("moments", [])}
     groups = {mid: [str(x) for x in e["merged"] if str(x) in found]
               for mid, e in edits.items() if isinstance(e, dict) and e.get("merged") and mid in found}
     hidden = {x for head, ms in groups.items() for x in ms if x != head}
-    out = []
-    for m in ev.get("moments", []):
-        mid = str(m.get("id"))
-        if mid in hidden:
-            continue
-        e = edits.get(mid, {})
-        parts = [found[x] for x in groups.get(mid, [mid])]
-        # a member's own trim still counts inside a merge: the span is the union of what the user had
-        span_s = [edits.get(str(x.get("id")), {}).get("clip_start", x.get("clip_start")) for x in parts]
-        span_e = [edits.get(str(x.get("id")), {}).get("clip_end", x.get("clip_end")) for x in parts]
-        merged = len(parts) > 1
-        scores = [x["score"] for x in parts if x.get("score") is not None]
-        out.append({
-            "id": m.get("id"), "start": min(x.get("start") for x in parts), "end": max(x.get("end") for x in parts),
-            "kills": sum(x.get("kills", 0) for x in parts),
-            "victims": [v for x in parts for v in x.get("victims", [])],
-            "labels": list(dict.fromkeys(lab for x in parts for lab in x.get("labels", []))),
-            "sources": list(dict.fromkeys(s for x in parts for s in x.get("sources", []))),
-            "score": max(scores) if scores else None,
-            "clip_start": e.get("clip_start", min(span_s)) if not merged else e.get("merged_start", min(span_s)),
-            "clip_end": e.get("clip_end", max(span_e)) if not merged else e.get("merged_end", max(span_e)),
-            "detected": {"clip_start": min(x.get("clip_start") for x in parts),
-                         "clip_end": max(x.get("clip_end") for x in parts)},
-            "keep": e.get("keep", True), "title": e.get("title", ""),
-            "members": [x.get("id") for x in parts], "merged": merged,
-            "kill_times": sorted(ev_.get("t") for x in parts for ev_ in x.get("events", []) if ev_.get("t") is not None),
-        })
-    return out
+    return [_row([found[x] for x in groups.get(str(m.get("id")), [str(m.get("id"))])], edits)
+            for m in ev.get("moments", []) if str(m.get("id")) not in hidden]
 
 
-def edit(pid, mid, patch):
-    """Keep, title or in/out for one moment. On a merged moment in/out are the merge's own, so the
-    first member's trim from before the merge comes back untouched on Split."""
+def moment(pid, mid, part=False):
+    """One moment by id. part=True gives a merge's member on its own, with its own trim: that is how
+    one moment of a moments-only merge is trimmed. `part_of` names the merge it belongs to."""
+    if not part:
+        return next((m for m in moments(pid) if str(m["id"]) == str(mid)), None)
+    ev, edits = _load(pid)
+    x = next((m for m in ev.get("moments", []) if str(m.get("id")) == str(mid)), None)
+    if not x:
+        return None
+    row = _row([x], edits)
+    head = next((m for m in moments(pid) if str(mid) in {str(i) for i in m["members"]}), None)
+    row["part_of"] = head["id"] if head and head["merged"] else None
+    return row
+
+
+def edit(pid, mid, patch, part=False):
+    """Keep, title, in/out or merge_mode for one moment. On a merge, in/out are the merge's own
+    (merged_start/end), so its first member's trim comes back untouched on Split; part=True edits that
+    member's own trim instead (one moment inside a moments-only merge)."""
     path = os.path.join(project_dir(pid), "edits.json")
     edits = read_json(path, {})
     cur = edits.get(str(mid), {})
-    merged = bool(cur.get("merged"))
+    merged = bool(cur.get("merged")) and not part
     for k, v in patch.items():
-        if v is None or k not in ("clip_start", "clip_end", "keep", "title"):
+        if v is None:
+            continue
+        if k == "merge_mode":
+            if not cur.get("merged") or v not in MERGE_MODES:
+                raise ValueError(f"merge_mode is one of {', '.join(MERGE_MODES)}, on a merged moment")
+            cur[k] = v
+            continue
+        if k not in ("clip_start", "clip_end", "keep", "title"):
             continue
         if merged and k in ("clip_start", "clip_end"):
             k = "merged_" + k.split("_")[1]
@@ -216,16 +290,23 @@ def edit(pid, mid, patch):
     return cur
 
 
-def merge(pid, ids):
+MERGE_KEYS = ("merged", "merged_start", "merged_end", "merge_mode")
+
+
+def merge(pid, ids, mode="span"):
     """Merge the moments `ids` into one, along with every moment between them (a mission is one clip,
-    so whatever sits inside its span belongs to it). Returns the merged moment."""
+    so whatever sits inside its span belongs to it). mode "span" cuts it as one continuous piece of
+    the recording, "join" as its moments only, back to back. Returns the merged moment."""
+    if mode not in MERGE_MODES:
+        raise ValueError(f"mode is one of {', '.join(MERGE_MODES)}")
     shown = moments(pid)
     picked = [m for m in shown if str(m["id"]) in {str(i) for i in ids}]
     if len(picked) < 1:
         raise ValueError("pick the moments to merge")
-    lo = min(m["clip_start"] for m in picked)
-    hi = max(m["clip_end"] for m in picked)
-    inside = sorted((m for m in shown if m["clip_end"] > lo and m["clip_start"] < hi), key=lambda m: m["start"])
+    lo = min(m.get("span", m)["clip_start"] for m in picked)
+    hi = max(m.get("span", m)["clip_end"] for m in picked)
+    inside = sorted((m for m in shown if m.get("span", m)["clip_end"] > lo and m.get("span", m)["clip_start"] < hi),
+                    key=lambda m: m["start"])
     if len(inside) < 2:
         raise ValueError("a merge needs at least two moments")
     head = inside[0]
@@ -236,28 +317,29 @@ def merge(pid, ids):
         h["keep_before_merge"] = h.get("keep", True)
     h["merged"] = [x for m in inside for x in m["members"]]
     h["merged_start"], h["merged_end"] = lo, hi
+    h["merge_mode"] = mode
     h["keep"] = True
     for m in inside[1:]:                                  # an inner merge folds into this one
         inner = edits.get(str(m["id"]), {})
         if inner.get("merged"):
             inner["keep"] = inner.pop("keep_before_merge", True)
-        for k in ("merged", "merged_start", "merged_end"):
+        for k in MERGE_KEYS:
             inner.pop(k, None)
         edits[str(m["id"])] = inner
     edits[str(head["id"])] = h
     write_json(path, edits)
-    return next(m for m in moments(pid) if m["id"] == head["id"])
+    return moment(pid, head["id"])
 
 
 def split(pid, mid):
-    """Undo a merge: its members show again, each with the trim it had before."""
+    """Undo a merge: its members show again, each with the trim and keep it had before."""
     path = os.path.join(project_dir(pid), "edits.json")
     edits = read_json(path, {})
     h = edits.get(str(mid), {})
     if not h.get("merged"):
         raise ValueError(f"moment {mid} is not a merge")
     h["keep"] = h.pop("keep_before_merge", h.get("keep", True))
-    for k in ("merged", "merged_start", "merged_end"):
+    for k in MERGE_KEYS:
         h.pop(k, None)
     edits[str(mid)] = h
     write_json(path, edits)

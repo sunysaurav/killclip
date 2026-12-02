@@ -277,10 +277,36 @@ def main():
     assert open(job["result"]["timeline"]).read().count("<marker ") == 4      # every member's kills
     _, tr = call("GET", f"/api/projects/{pid}/moments/1/trim")
     assert tr["clip"] == merged_clip, tr["clip"]                                # the merge's own cut, not moment 1's
+
+    # the same merge as its moments only: 1 (8-15), 2 (22-32), 3 (40-49) back to back, 26 s
+    assert call("PUT", f"/api/projects/{pid}/moments/1", {"merge_mode": "sideways"})[0] == 400
+    assert call("PUT", f"/api/projects/{pid}/moments/1", {"merge_mode": "join"})[0] == 200
+    m = store.moments(pid)[0]
+    assert m["merge_mode"] == "join" and m["length"] == 26.0 and m["span"] == {"clip_start": 9.0, "clip_end": 47.0}, m
+    assert [(x["id"], x["clip_start"], x["clip_end"]) for x in m["parts"]] == [(1, 8.0, 15.0), (2, 22.0, 32.0), (3, 40.0, 49.0)]
+    # one moment inside it trims on its own, and only that moment's own in and out change
+    _, tp = call("GET", f"/api/projects/{pid}/moments/2/trim?part=1")
+    assert tp["moment"]["part_of"] == 1 and tp["moment"]["clip_start"] == 22.0 and tp["clip"] is None, tp["moment"]
+    call("PUT", f"/api/projects/{pid}/moments/2", {"clip_start": 24.0, "clip_end": 30.0, "part": True})
+    m = store.moments(pid)[0]
+    assert m["length"] == 22.0 and m["span"]["clip_start"] == 9.0, m             # the full-recording form is untouched
+    job = run_job("cut", pid, {"moments": [m], "fcpxml": True, "edl": True})
+    joined = job["result"]["clips"][0]
+    assert os.path.basename(joined) == "kill_01_00012s_x4_moments.mp4" and os.path.exists(merged_clip), joined
+    assert abs(media.probe(joined)["duration"] - 22.0) < 0.4, media.probe(joined)["duration"]
+    tl = open(job["result"]["timeline"]).read()
+    assert tl.count("<asset-clip ") == 3 and tl.count("<asset ") == 1, tl      # a clip per moment, one file
+    assert tl.count("<marker ") == 4, tl                                       # 12, 27.5, 28.4, 45 all inside
+    assert open(os.path.join(os.path.dirname(joined), "kills.edl")).read().count("FROM CLIP NAME") == 3
     status, sp = call("POST", f"/api/projects/{pid}/moments/1/split")
     assert status == 200 and [x["id"] for x in sp["moments"]] == [1, 2, 3], sp
     back = {x["id"]: x for x in sp["moments"]}
     assert (back[1]["clip_start"], back[1]["clip_end"], back[1]["keep"], back[2]["keep"]) == (8.0, 15.0, False, False), back
+    assert (back[2]["clip_start"], back[2]["clip_end"]) == (24.0, 30.0), back[2]       # its own trim, kept
+    status, mg = call("POST", f"/api/projects/{pid}/merge", {"ids": [1, 3], "mode": "join"})
+    assert status == 200 and mg["moment"]["merge_mode"] == "join", mg
+    call("POST", f"/api/projects/{pid}/moments/1/split")
+    call("PUT", f"/api/projects/{pid}/moments/2", {"clip_start": 22.0, "clip_end": 32.0})
     call("PUT", f"/api/projects/{pid}/moments/1", {"keep": True})
     assert call("POST", f"/api/projects/{pid}/moments/1/split")[0] == 400
 

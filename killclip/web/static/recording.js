@@ -31,9 +31,8 @@ export async function screenRecording(ctx, pid) {
 
   const detectJob = () => [...state.jobs.values()].find((j) => j.project === pid && j.kind === "detect"
     && (j.state === "running" || j.state === "queued"));
-  // the exact name the worker writes, so an old cut of a merge's first member is not shown as the merge's
-  const clipName = (m) => `kill_${String(m.id).padStart(2, "0")}_${String(Math.floor(m.start)).padStart(5, "0")}s_x${m.kills ?? 1}.mp4`;
-  const clipFor = (m) => (d.artifacts?.clips || []).find((c) => c.name === clipName(m));
+  // the file a cut of this moment writes (the server names it), so an older cut is never shown as this one
+  const clipFor = (m) => (d.artifacts?.clips || []).find((c) => c.name === m.file);
 
   function render() {
     if (!ctx.alive()) return;
@@ -54,47 +53,52 @@ export async function screenRecording(ctx, pid) {
     renderMergeBar();
   }
 
-  const len = (a, b) => { const s = b - a; return s >= 60 ? fmt.time(s) : `${s.toFixed(1)} s`; };
+  const dur = (s) => (s >= 60 ? fmt.time(s) : `${s.toFixed(1)} s`);
+  const extent = (m) => m.span || m;                  // a merge's full extent, whichever way it is cut
+  const pieces = (m) => (m.merged ? m.parts : [m]);
 
-  // What a merge of the ticked moments would make: one clip from the first to the last, with every
-  // moment in between (the server applies the same rule).
+  // What a merge of the ticked moments would make (the server applies the same rule): everything from
+  // the first ticked to the last, either as one piece of the recording or as the moments only.
   function mergePlan() {
     const picked = d.moments.filter((m) => selected.has(String(m.id)));
     if (!picked.length) return null;
-    const lo = Math.min(...picked.map((m) => m.clip_start)), hi = Math.max(...picked.map((m) => m.clip_end));
-    const inside = d.moments.filter((m) => m.clip_end > lo && m.clip_start < hi);
-    return { picked, lo, hi, inside, kills: inside.reduce((n, m) => n + (m.kills || 0), 0) };
+    const lo = Math.min(...picked.map((m) => extent(m).clip_start)), hi = Math.max(...picked.map((m) => extent(m).clip_end));
+    const inside = d.moments.filter((m) => extent(m).clip_end > lo && extent(m).clip_start < hi);
+    const joined = inside.flatMap(pieces).reduce((n, x) => n + (x.clip_end - x.clip_start), 0);
+    const count = inside.reduce((n, m) => n + m.members.length, 0);
+    return { picked, lo, hi, inside, count, joined, kills: inside.reduce((n, m) => n + (m.kills || 0), 0) };
   }
 
   function renderMergeBar() {
     const bar = ctx.q("#mergebar"), p = mergePlan();
     bar.hidden = !p;
     if (!p) return;
-    const extra = p.inside.length - p.picked.length;
+    const ok = p.inside.length >= 2;
     bar.innerHTML = `<span class="dot running"></span>
-      <div class="grow" style="min-width:0">${p.picked.length} ticked${p.inside.length >= 2
-        ? ` · one clip from <b class="mono">${fmt.tenth(p.lo)}</b> to <b class="mono">${fmt.tenth(p.hi)}</b> (${len(p.lo, p.hi)}),
-           ${p.inside.length} moments${extra > 0 ? ` (${extra} in between)` : ""}, ${p.kills} kill${p.kills === 1 ? "" : "s"}`
+      <div class="grow" style="min-width:0">${p.picked.length} ticked${ok
+        ? ` · <b class="mono">${fmt.tenth(p.lo)}</b> to <b class="mono">${fmt.tenth(p.hi)}</b>, ${p.count} moments, ${p.kills} kill${p.kills === 1 ? "" : "s"}`
         : " · tick one more, or one further along, to merge"}</div>
       <button type="button" class="sm quiet" id="m-clear">Clear</button>
-      <button type="button" class="sm primary" id="m-go"${p.inside.length >= 2 ? "" : " disabled"}>Merge into one clip</button>`;
+      <button type="button" class="sm" id="m-join"${ok ? "" : " disabled"} title="Only the moments, back to back, with hard cuts">Moments only (${dur(p.joined)})</button>
+      <button type="button" class="sm primary" id="m-span"${ok ? "" : " disabled"} title="One continuous piece of the recording">Full recording (${dur(p.hi - p.lo)})</button>`;
     bar.querySelector("#m-clear").onclick = () => { selected.clear(); render(); };
-    bar.querySelector("#m-go").onclick = doMerge;
+    bar.querySelector("#m-span").onclick = () => doMerge("span");
+    bar.querySelector("#m-join").onclick = () => doMerge("join");
   }
 
-  async function doMerge() {
+  async function doMerge(mode) {
     const p = mergePlan();
     if (!p || p.inside.length < 2) return;
-    ctx.q("#m-go").disabled = true;
+    for (const b of ctx.qa("#mergebar button")) b.disabled = true;
     try {
-      const r = await ctx.api.post(`/api/projects/${encodeURIComponent(pid)}/merge`, { ids: p.picked.map((m) => m.id) });
+      const r = await ctx.api.post(`/api/projects/${encodeURIComponent(pid)}/merge`, { ids: p.picked.map((m) => m.id), mode });
       if (!ctx.alive()) return;
       d.moments = r.moments;
       selected.clear();
       render();
       const m = r.moment;
-      toast({ title: `Merged ${m.members.length} moments`, detail: `${fmt.tenth(m.clip_start)} to ${fmt.tenth(m.clip_end)} · ${len(m.clip_start, m.clip_end)}`,
-        actions: [{ label: "Trim it", href: `#/p/${encodeURIComponent(pid)}/m/${encodeURIComponent(m.id)}` }] });
+      toast({ title: `Merged ${m.members.length} moments`, detail: `${mode === "join" ? "Moments only" : "Full recording"} · ${dur(m.length)}`,
+        actions: mode === "span" ? [{ label: "Trim it", href: `#/p/${encodeURIComponent(pid)}/m/${encodeURIComponent(m.id)}` }] : [] });
       ctx.q(`[data-card="${m.id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
     } catch (e) {
       if (!ctx.alive()) return;
@@ -104,25 +108,36 @@ export async function screenRecording(ctx, pid) {
   }
 
   function card(m) {
-    const label = m.merged ? `${m.members.length} moments · ${m.kills} kill${m.kills === 1 ? "" : "s"}`
-      : m.labels?.length ? m.labels.join(", ")
-      : `${m.kills} kill${m.kills === 1 ? "" : "s"}${m.victims?.length ? " · " + m.victims.join(", ") : ""}`;
+    const kills = `${m.kills} kill${m.kills === 1 ? "" : "s"}`;
+    const label = m.merged ? `${m.members.length} moments · ${kills}`
+      : m.labels?.length ? m.labels.join(", ") : `${kills}${m.victims?.length ? " · " + m.victims.join(", ") : ""}`;
     const clip = clipFor(m);
-    const trim = `#/p/${encodeURIComponent(pid)}/m/${encodeURIComponent(m.id)}`;
+    const trimOf = (id, part) => `#/p/${encodeURIComponent(pid)}/m/${encodeURIComponent(id)}${part ? "?part=1" : ""}`;
+    const join = m.merged && m.merge_mode === "join";
     const on = selected.has(String(m.id));
+    const how = !m.merged ? `<div class="small dim mono">clip ${fmt.tenth(m.clip_start)} to ${fmt.tenth(m.clip_end)} · ${dur(m.length)}</div>`
+      : join ? `<div class="small"><b>Moments only</b> · ${dur(m.length)} <span class="dim">(full recording would be ${dur(m.span.clip_end - m.span.clip_start)})</span></div>
+          <details class="parts"><summary class="small dim">${m.parts.length} moments, each trimmable</summary>
+            ${m.parts.map((x, i) => `<div class="part"><span class="mono small">${i + 1}. ${fmt.tenth(x.clip_start)} to ${fmt.tenth(x.clip_end)}</span>
+              <span class="small dim">${dur(x.clip_end - x.clip_start)}</span><a class="btn sm quiet" href="${trimOf(x.id, true)}">Trim</a></div>`).join("")}
+          </details>`
+      : `<div class="small"><b>Full recording</b> · ${dur(m.length)} <span class="dim">(moments only would be ${dur(m.joined_length)})</span></div>
+         <div class="small dim mono">clip ${fmt.tenth(m.clip_start)} to ${fmt.tenth(m.clip_end)}</div>`;
     return `<article class="moment${m.keep ? "" : " dropped"}${on ? " sel" : ""}${m.merged ? " merged" : ""}" data-card="${esc(m.id)}">
-      <div class="thumbwrap"><a href="${trim}" aria-label="Trim moment ${m.id}"><img loading="lazy" alt=""
+      <div class="thumbwrap"><a href="${join ? trimOf(m.parts[0].id, true) : trimOf(m.id)}" aria-label="Trim moment ${m.id}"><img loading="lazy" alt=""
         src="/media/thumb/${encodeURIComponent(pid)}/m${String(m.id).padStart(2, "0")}.jpg" onerror="this.style.visibility='hidden'"></a>
         <label class="pick"><input type="checkbox" data-pick="${esc(m.id)}"${on ? " checked" : ""}><span class="sr">Select moment ${esc(m.id)} to merge</span></label>
         ${m.merged ? `<span class="pill accent mergedpill">Merged</span>` : ""}</div>
       <div class="meta">
         <div class="toolbar" style="gap:8px"><b class="mono">${fmt.time(m.start)}${m.merged ? ` to ${fmt.time(m.end)}` : ""}</b><span class="pill">${esc(label)}</span></div>
-        <div class="small dim mono">clip ${fmt.tenth(m.clip_start)} to ${fmt.tenth(m.clip_end)} · ${len(m.clip_start, m.clip_end)}</div>
+        ${how}
         ${clip ? `<div class="small ell" style="color:var(--good)">Cut · <a class="mono" href="#/exports?path=${encodeURIComponent(clip.path)}">${esc(clip.name)}</a></div>` : ""}
         <div class="acts">
           <button type="button" class="sm" data-keep="${esc(m.id)}" aria-pressed="${m.keep}">${m.keep ? "Drop" : "Keep"}</button>
-          <a class="btn sm" href="${trim}">Trim</a>
-          ${m.merged ? `<button type="button" class="sm quiet" data-split="${esc(m.id)}">Split</button>` : ""}</div>
+          ${join ? "" : `<a class="btn sm" href="${trimOf(m.id)}">Trim</a>`}
+          ${m.merged ? `<button type="button" class="sm" data-mode="${esc(m.id)}" data-to="${join ? "span" : "join"}">${join
+            ? `Use full recording (${dur(m.span.clip_end - m.span.clip_start)})` : `Use moments only (${dur(m.joined_length)})`}</button>
+            <button type="button" class="sm quiet" data-split="${esc(m.id)}">Split</button>` : ""}</div>
       </div></article>`;
   }
 
@@ -145,6 +160,15 @@ export async function screenRecording(ctx, pid) {
     renderMergeBar();
   });
   ctx.root.addEventListener("click", async (e) => {
+    const mo = e.target.closest("[data-mode]");
+    if (mo) {
+      try {
+        await ctx.api.put(`/api/projects/${encodeURIComponent(pid)}/moments/${encodeURIComponent(mo.dataset.mode)}`, { merge_mode: mo.dataset.to });
+        await reload();
+        toast({ title: mo.dataset.to === "join" ? "Now cut as the moments only" : "Now cut as the full recording" });
+      } catch (err) { if (ctx.alive()) toast({ title: "Not switched", detail: errText(err), kind: "failed" }); }
+      return;
+    }
     const s = e.target.closest("[data-split]");
     if (s) {
       try {

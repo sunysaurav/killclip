@@ -31,6 +31,27 @@ def cut_clip(video, start, end, out, info, vertical=False, grade="none"):
     run(cmd, f"clip {start:.2f}-{end:.2f}s -> {out}")
 
 
+def cut_parts(video, parts, out, info, grade="none"):
+    """Several ranges of one recording joined back to back with hard cuts, in one encode.
+
+    Each range is its own input with a fast seek (so nothing between them is decoded), the concat
+    filter joins them, and the colour tags are stamped once at the end, exactly as cut_clip does.
+    parts: [(start, end)] in recording seconds, in the order they play.
+    """
+    if len(parts) == 1:
+        return cut_clip(video, parts[0][0], parts[0][1], out, info, False, grade)
+    cmd = ["ffmpeg", "-v", "error", "-y"]
+    for a, b in parts:
+        cmd += ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(video)]
+    audio = bool(info.get("has_audio"))
+    ins = "".join(f"[{i}:v]" + (f"[{i}:a]" if audio else "") for i in range(len(parts)))
+    graph = (f"{ins}concat=n={len(parts)}:v=1:a={int(audio)}[cv]{'[ca]' if audio else ''};"
+             f"[cv]{grading.filters(info, grade)}{grading.stamp(info, grade)}[v]")
+    cmd += ["-filter_complex", graph, "-map", "[v]", *(["-map", "[ca]"] if audio else [])]
+    cmd += [*_encode_args(info["height"]), *grading.tags(info, grade), str(out)]
+    run(cmd, f"{len(parts)} parts, {sum(b - a for a, b in parts):.1f}s -> {out}")
+
+
 def run(cmd, what):
     log.debug("ffmpeg: %s", " ".join(cmd))
     t0 = time.perf_counter()
@@ -91,31 +112,44 @@ def write_fcpxml(path, items, name="killclip"):
 
     DaVinci Resolve (free included) imports it with File > Import > Timeline; Final Cut opens it too.
     It points at the cut MP4s rather than the recording, because Resolve cannot read the console's
-    WebM. items: [(clip path, moment)], the moment's event times in the recording and its clip_start
-    where the clip began in it. Every time is snapped to a frame of its clip.
+    WebM. items: [(clip path, moment)] or [(clip path, moment, (start, length))], the moment's event
+    times in the recording and its clip_start where the clip began in it. The third form is a piece of
+    a longer file (one moment inside a joined clip): the timeline gets one clip per piece, all pointing
+    at that one file. Every time is snapped to a frame of its clip.
     """
     root = ET.Element("fcpxml", version="1.8")         # 1.8: the version most importers read
     res = ET.SubElement(root, "resources")
-    formats, clips = {}, []
-    for n, (clip, m) in enumerate(items, 1):
-        info = probe(clip)
-        fps = _standard_rate(info["fps"])
-        key = (info["width"], info["height"], fps)
-        if key not in formats:
-            formats[key] = f"f{len(formats) + 1}"
-            ET.SubElement(res, "format", id=formats[key], frameDuration=_rational(1 / fps),
-                          width=str(info["width"]), height=str(info["height"]))
-        frames = math.floor(info["duration"] * fps)                  # never past the file's last frame
-        window = m["clip_end"] - m["clip_start"]
-        if abs(info["duration"] - window) > 0.5:
-            log.warning("%s is %.1fs but its moment's window is %.1fs: cut with other --pre/--post? its markers "
-                        "may be off", os.path.basename(clip), info["duration"], window)
-        asset = ET.SubElement(res, "asset", id=f"a{n}", name=Path(clip).stem, start="0s",
-                              duration=_rational(frames / fps), hasVideo="1", format=formats[key],
-                              src=Path(os.path.abspath(clip)).as_uri())
-        if info["has_audio"]:
-            asset.attrib.update(hasAudio="1", audioSources="1", audioChannels="2", audioRate="48000")
-        clips.append((f"a{n}", Path(clip).stem, formats[key], fps, frames, m))
+    formats, assets, clips = {}, {}, []
+    for item in items:
+        clip, m = item[0], item[1]
+        piece = item[2] if len(item) > 2 else None
+        if clip not in assets:
+            info = probe(clip)
+            fps = _standard_rate(info["fps"])
+            key = (info["width"], info["height"], fps)
+            if key not in formats:
+                formats[key] = f"f{len(formats) + 1}"
+                ET.SubElement(res, "format", id=formats[key], frameDuration=_rational(1 / fps),
+                              width=str(info["width"]), height=str(info["height"]))
+            frames = math.floor(info["duration"] * fps)                  # never past the file's last frame
+            aid = f"a{len(assets) + 1}"
+            asset = ET.SubElement(res, "asset", id=aid, name=Path(clip).stem, start="0s",
+                                  duration=_rational(frames / fps), hasVideo="1", format=formats[key],
+                                  src=Path(os.path.abspath(clip)).as_uri())
+            if info["has_audio"]:
+                asset.attrib.update(hasAudio="1", audioSources="1", audioChannels="2", audioRate="48000")
+            assets[clip] = (aid, formats[key], fps, frames, info["duration"])
+        aid, fid, fps, frames, file_dur = assets[clip]
+        if piece:
+            first = round(Fraction(piece[0]) * fps)
+            count = max(1, min(frames - first, round(Fraction(piece[1]) * fps)))
+        else:
+            first, count = 0, frames
+            window = m["clip_end"] - m["clip_start"]
+            if abs(file_dur - window) > 0.5:
+                log.warning("%s is %.1fs but its moment's window is %.1fs: cut with other --pre/--post? its markers "
+                            "may be off", os.path.basename(clip), file_dur, window)
+        clips.append((aid, m.get("clip_name") or Path(clip).stem, fid, fps, first, count, m))
 
     seq_fps = clips[0][3]
     event = ET.SubElement(ET.SubElement(root, "library"), "event", name=name)
@@ -123,14 +157,14 @@ def write_fcpxml(path, items, name="killclip"):
                         tcStart="0s", tcFormat="NDF", audioLayout="stereo", audioRate="48k")
     spine = ET.SubElement(seq, "spine")
     at, markers = Fraction(0), 0
-    for aid, stem, fid, fps, frames, m in clips:
-        dur = Fraction(frames) / fps
-        ac = ET.SubElement(spine, "asset-clip", ref=aid, name=stem, offset=_rational(at), start="0s",
-                           duration=_rational(dur), format=fid, tcFormat="NDF")
+    for aid, stem, fid, fps, first, count, m in clips:
+        dur = Fraction(count) / fps
+        ac = ET.SubElement(spine, "asset-clip", ref=aid, name=stem, offset=_rational(at),
+                           start=_rational(Fraction(first) / fps), duration=_rational(dur), format=fid, tcFormat="NDF")
         for e in sorted(m.get("events", []), key=lambda e: e["t"]):
             f = round((Fraction(e["t"]) - Fraction(m["clip_start"])) * fps)
-            if 0 <= f < frames:
-                ET.SubElement(ac, "marker", start=_rational(f / fps), duration=_rational(1 / fps),
+            if 0 <= f < count:                 # markers sit on the clip's own (source) time
+                ET.SubElement(ac, "marker", start=_rational(Fraction(first + f) / fps), duration=_rational(1 / fps),
                               value=_marker_name(e))
                 markers += 1
         at += Fraction(round(dur * seq_fps)) / seq_fps

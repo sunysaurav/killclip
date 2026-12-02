@@ -15,7 +15,7 @@ import { screenTrim } from "./trim.js";
 const view = $("#view");
 
 const ROUTES = [
-  [/^#\/p\/([^/]+)\/m\/([^/]+)$/, "lib", (ctx, m) => screenTrim(ctx, m[1], m[2])],
+  [/^#\/p\/([^/]+)\/m\/([^/]+)$/, "lib", (ctx, m, q) => screenTrim(ctx, m[1], m[2], q.get("part") === "1")],
   [/^#\/p\/([^/]+)$/, "lib", (ctx, m) => screenRecording(ctx, m[1])],
   [/^#\/jobs$/, "jobs", (ctx, m, q) => screenJobs(ctx, q)],
   [/^#\/exports$/, "exports", (ctx, m, q) => screenExports(ctx, q)],
