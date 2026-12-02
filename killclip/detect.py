@@ -148,15 +148,19 @@ def moments(events, cfg, duration):
         m["clip_end"] = min(duration, m["end"] + cfg["clip_post"])
     convs = []
     for e in talk:
-        pad = float(e.get("pad", 1.0))
+        pad = e.get("pad", 1.0)                     # seconds, or [before, after]
+        pre, post = (float(pad[0]), float(pad[1])) if isinstance(pad, (list, tuple)) else (float(pad), float(pad))
         convs.append({"start": e["t"], "end": float(e["end"]), "events": [e], "kind": "dialogue",
                       "lines": e.get("lines", []), "quote": e.get("quote", ""),
-                      "clip_start": max(0.0, e["t"] - pad), "clip_end": min(duration, float(e["end"]) + pad)})
+                      "clip_start": max(0.0, e["t"] - pre), "clip_end": min(duration, float(e["end"]) + post)})
     overlap = lambda a, b: min(a["clip_end"], b["clip_end"]) - max(a["clip_start"], b["clip_start"])
     kept = []
+    span = lambda m: m["clip_end"] - m["clip_start"]
     for m in out:                    # gunfire during an argument: part of the argument
         host = max(convs, default=None, key=lambda c: overlap(c, m))
-        if host and overlap(host, m) >= 0.5 * (m["clip_end"] - m["clip_start"]):
+        # only a conversation longer than the gunfire hosts it; a shout inside a shootout joins the shootout
+        # below instead, or the clip would shrink to the shout and cut the action out
+        if host and overlap(host, m) >= 0.5 * span(m) and span(host) >= span(m):
             host["events"].extend(m["events"])
         else:
             kept.append(m)
@@ -180,6 +184,15 @@ def moments(events, cfg, duration):
         m["labels"] = sorted({e["label"] for e in m["events"] if e.get("label")},
                              key=lambda lab: (lab != "dialogue", lab))       # "dialogue" first
         m["score"] = max((e.get("score") or 0) for e in m["events"])
+        m["sound_score"] = max((e.get("score") or 0 for e in m["events"] if e.get("source") == "sound"), default=0.0)
+        rated = [e for e in m["events"] if e.get("wit")]       # a model's 1-10 for the conversation's lines
+        if rated:
+            best = max(rated, key=lambda e: e["wit"])
+            m["wit"], m["wit_why"] = best["wit"], best.get("wit_why", "")
+    if cfg.get("_scenes"):              # what the screen showed (killclip.scenes): counts, summary, WASTED
+        from . import scenes
+        scenes.annotate(out, cfg["_scenes"], duration)
+    for i, m in enumerate(out, 1):
         what = ", ".join(m["labels"]) if m["labels"] else f"kills={m['kills']} {m['victims']}"
         log.info("moment #%02d %8.2f-%.2fs  %s  clip %.2f-%.2f", i, m["start"], m["end"], what,
                  m["clip_start"], m["clip_end"])

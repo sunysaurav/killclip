@@ -144,6 +144,19 @@ the chase. On a 55-minute recording this found 43 conversations where sound alon
 twelve minutes of cutscenes. The subtitles are kept as `subtitles.srt` beside a UI project.
 `"dialogue": false` in the config turns it off.
 
+**What is on screen, and a virality score.** When a local vision model is installed, detection also
+looks: a frame every 5 seconds, 16 to a sprite, read by Gemma 4 26B-A4B (`killclip/scenes.py`,
+mlx-vlm in a separate `.venv-vlm`) as gameplay, cutscene, menu, map, phone, loading or WASTED/BUSTED,
+plus a few words on what happens. A WASTED screen becomes a moment of the 20 seconds that led to it,
+so the shootout and its death are one clip. The same model then reads each conversation's subtitles
+and rates it 1-10 as a Short. Every moment gets a 0-100 **virality score** with its reasons
+(`killclip/virality.py`: dialogue, the model's rating, sustained action, a payoff such as WASTED or
+a punchy last line, a hook in the first 4 seconds, cutscenes, length; pause-map and menu time sinks
+it), and the Recording page lists moments best first. On two recordings with answer keys, the top 10
+held 7 of 12 and 8 of 8 known-good moments, against 4 and 0 for sound alone. It adds about 6
+minutes an hour (it reads while the subtitles are OCRed); with no vision model the step is skipped
+and the score uses everything else. `"scenes": false` turns it off. Nothing leaves the machine.
+
 ```sh
 killclip --game gta detect session.webm --out events.json   # moments from the audio and the subtitles
 killclip --game gta cut --events events.json               # one clip per moment, in GTA 6/Kill clips/
@@ -229,6 +242,8 @@ tests/             synthetic-clip pipeline and web UI tests
 ```sh
 .venv/bin/python tests/test_pipeline.py    # synthetic clip: detection, cutting, montage, EDL
 .venv/bin/python tests/test_web.py         # the UI's server: real jobs, event stream, trim, plan, montage
+.venv/bin/python tests/test_dialogue.py    # GTA subtitles: junk filter, conversations, moments
+.venv/bin/python tests/test_scenes.py      # scene labels, WASTED moments, the virality score (no model needed)
 .venv/bin/python tools/check_cases.py      # short real cuts with known kill counts
 ```
 

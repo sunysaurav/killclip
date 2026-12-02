@@ -56,9 +56,13 @@ def do_detect(job, project, cfg, args):
     info = media.probe(video)
     say(t="stage", stage="scan", total=info["duration"])
     cfg["dialogue"] = not args.get("no_subtitles")          # GTA: conversations from the game's subtitles
+    cfg["scenes"] = not args.get("no_scenes")               # GTA: what is on screen, read by a vision model
     events = detect.scan(video, cfg, info, ocr=not args.get("no_ocr"))
     ms = detect.moments(events, cfg, info["duration"])
     here = os.getcwd()
+    looked = cfg.pop("_scenes", None)
+    if looked is not None:
+        store.write_json(os.path.join(here, "scenes.json"), looked)
     subs = cfg.pop("_subtitles", None)
     if subs is not None:                                     # kept for the Short, search and scoring
         store.write_json(os.path.join(here, "subtitles.json"), [[round(a, 2), round(b, 2), t] for a, b, t in subs])

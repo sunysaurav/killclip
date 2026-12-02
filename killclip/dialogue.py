@@ -21,7 +21,8 @@ import re
 
 log = logging.getLogger("killclip.dialogue")
 
-DEFAULTS = {"gap": 12.0, "pad": 1.0, "max_len": 90.0, "min_split_gap": 2.0, "solo_words": 4}
+DEFAULTS = {"gap": 12.0, "pad": 1.0, "max_len": 90.0, "min_split_gap": 2.0, "solo_words": 4,
+            "solo_pre": 4.0, "solo_post": 2.0}
 
 # words a dictionary misses but game dialogue is full of
 SLANG = set("""gonna wanna gotta outta kinda sorta lemme gimme dunno ain't y'all c'mon yo bro bruh nah yeah yep yup
@@ -137,8 +138,10 @@ def events(cues, duration, cfg=None):
             if len(piece) == 1 and known_words(piece[0][2])[0] < cfg["solo_words"]:
                 continue
             a, b = piece[0][0], min(duration, piece[-1][1])
+            # a lone line (a passer-by's insult) needs to show what provoked it: more lead-in
+            pad = [cfg["solo_pre"], cfg["solo_post"]] if len(piece) == 1 else cfg["pad"]
             out.append({"t": round(a, 2), "end": round(b, 2), "kills": 0, "victims": [], "source": "subtitles",
-                        "kind": "dialogue", "label": "dialogue", "pad": cfg["pad"],
+                        "kind": "dialogue", "label": "dialogue", "pad": pad,
                         "score": float(len(piece)), "quote": quote(piece),
                         "lines": [[round(x, 2), round(y, 2), s] for x, y, s in piece]})
     log.info("dialogue: %d conversations", len(out))

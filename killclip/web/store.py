@@ -211,6 +211,13 @@ def _row(group, edits):
         "lines": [ln for x in group for ln in x.get("lines", [])],
         "quote": next((x["quote"] for x in group if x.get("quote")), ""),
         "kind": "dialogue" if any(x.get("kind") == "dialogue" for x in group) else "action",
+        # what the screen showed (killclip.scenes), summed over a merge's members
+        "screen": {k: sum((x.get("screen") or {}).get(k, 0) for x in group)
+                   for k in {k for x in group for k in (x.get("screen") or {})}},
+        "summary": list(dict.fromkeys(s for x in group for s in (x.get("summary") or [])))[:4],
+        "sound_score": max((x.get("sound_score") or 0 for x in group), default=0.0),
+        "wit": max((x.get("wit") or 0 for x in group), default=0.0),
+        "wit_why": max(group, key=lambda x: x.get("wit") or 0).get("wit_why", ""),
     }
     if merged:
         mode = e.get("merge_mode", "span")
@@ -228,6 +235,8 @@ def _row(group, edits):
         o = own[0]
         row.update(clip_start=o["clip_start"], clip_end=o["clip_end"], length=round(o["clip_end"] - o["clip_start"], 3))
     row["file"] = clip_name(row)
+    from .. import virality
+    row["virality"] = virality.score(row)          # computed on read: re-weighting needs no re-detect
     return row
 
 
@@ -249,8 +258,12 @@ def moments(pid):
     groups = {mid: [str(x) for x in e["merged"] if str(x) in found]
               for mid, e in edits.items() if isinstance(e, dict) and e.get("merged") and mid in found}
     hidden = {x for head, ms in groups.items() for x in ms if x != head}
-    return [_row([found[x] for x in groups.get(str(m.get("id")), [str(m.get("id"))])], edits)
+    rows = [_row([found[x] for x in groups.get(str(m.get("id")), [str(m.get("id"))])], edits)
             for m in ev.get("moments", []) if str(m.get("id")) not in hidden]
+    # rank 1 = most likely to work as a Short; the list itself stays in time order
+    for rank, r in enumerate(sorted(rows, key=lambda r: (-r["virality"]["score"], r["start"])), 1):
+        r["rank"] = rank
+    return rows
 
 
 def moment(pid, mid, part=False):

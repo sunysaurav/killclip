@@ -42,9 +42,18 @@ def main():
     ms = detect.moments(ev + sound, cfg, 600.0)
     assert [m["id"] for m in ms] == [1, 2, 3], ms
     talk, solo, crash = ms
-    assert (talk["clip_start"], talk["clip_end"]) == (99.0, 108.0), talk
+    # a 7 s exchange around one gunshot: the gunshot's window (11 s) is longer, so the exchange joins it
+    # and the clip keeps the whole shot instead of shrinking to the lines
+    assert (talk["clip_start"], talk["clip_end"]) == (98.0, 109.0), talk
     assert talk["labels"] == ["dialogue", "gunfire"] and talk["kills"] == 1 and len(talk["lines"]) == 3, talk
-    assert solo["labels"] == ["dialogue"] and (solo["clip_start"], solo["clip_end"]) == (129.0, 133.0), solo
+    # a long argument with a gunshot inside: the argument hosts it and keeps its edges on its lines
+    argue = dialogue.events([(200.0 + 3 * i, 202.0 + 3 * i, f"This is a real line of dialogue {w}")
+                             for i, w in enumerate("one two three four five six seven eight nine ten".split())], 600.0)
+    shot = [{"t": 212.0, "end": 213.0, "kills": 1, "victims": [], "source": "sound", "label": "gunfire", "score": 0.9}]
+    (arg,) = detect.moments(argue + shot, cfg, 600.0)
+    assert arg["kind"] == "dialogue" and (arg["clip_start"], arg["clip_end"]) == (199.0, 230.0), arg
+    assert arg["labels"] == ["dialogue", "gunfire"] and arg["kills"] == 1, arg
+    assert solo["labels"] == ["dialogue"] and (solo["clip_start"], solo["clip_end"]) == (126.0, 134.0), solo   # a lone line: 4 s before, 2 after
     assert (crash["clip_start"], crash["clip_end"]) == (294.0, 306.0) and crash["labels"] == ["a crash"], crash
 
     # a shout during a long chase joins the chase, which keeps its lines

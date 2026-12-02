@@ -24,10 +24,16 @@ export async function screenRecording(ctx, pid) {
     <div id="banner"></div>
     <div class="toolbar"><div class="th">Moments</div>
       <span class="small dim">Tick two or more to merge a mission into one clip.</span><div class="grow"></div>
+      <div class="toolbar" role="group" aria-label="Order" style="gap:4px">
+        <button type="button" class="chip" data-order="rank">Best first</button>
+        <button type="button" class="chip" data-order="time">In time order</button></div>
       <button type="button" class="sm" id="keepall">Keep all</button><button type="button" class="sm" id="dropall">Drop all</button></div>
     <div class="banner mergebar" id="mergebar" hidden></div>
     <section id="moments" aria-label="Moments"></section>`;
   const selected = new Set();
+  // best first by default; the choice is remembered on this browser only
+  let order = "rank";
+  try { order = localStorage.getItem("killclip.order") || "rank"; } catch {}
 
   const detectJob = () => [...state.jobs.values()].find((j) => j.project === pid && j.kind === "detect"
     && (j.state === "running" || j.state === "queued"));
@@ -48,7 +54,9 @@ export async function screenRecording(ctx, pid) {
       : !d.video_exists ? `<div class="banner warn"><span class="dot" style="background:var(--warn)"></span>
         <div class="grow">This recording is not at its saved path (<span class="mono">${esc(p.video)}</span>). Moments and trims still open; cutting waits until it is back.</div></div>` : "";
     for (const id of [...selected]) if (!ms.some((m) => String(m.id) === id)) selected.delete(id);
-    ctx.q("#moments").innerHTML = ms.length ? `<div class="grid">${ms.map(card).join("")}</div>`
+    for (const b of ctx.qa("[data-order]")) b.classList.toggle("on", b.dataset.order === order);
+    const shown = order === "rank" ? [...ms].sort((x, y) => (x.rank || 0) - (y.rank || 0)) : ms;
+    ctx.q("#moments").innerHTML = ms.length ? `<div class="grid">${shown.map(card).join("")}</div>`
       : `<div class="empty"><b>No moments yet</b><div>${job ? "Detect is running." : "Run Detect to find them."}</div></div>`;
     renderMergeBar();
   }
@@ -113,7 +121,11 @@ export async function screenRecording(ctx, pid) {
     const label = m.merged ? `${m.members.length} moments · ${talk || kills}`
       : m.kind === "dialogue" ? [m.labels.join(" + "), talk].join(" · ")
       : m.labels?.length ? m.labels.join(", ") : `${kills}${m.victims?.length ? " · " + m.victims.join(", ") : ""}`;
-    const said = m.quote ? `<div class="small quote">“${esc(m.quote)}”</div>` : "";
+    const said = m.quote ? `<div class="small quote">“${esc(m.quote)}”</div>`
+      : m.summary?.length ? `<div class="small dim">${esc(m.summary.slice(0, 2).join(" · "))}</div>` : "";
+    const v = m.virality || {};
+    const why = v.reasons?.length ? `<div class="small dim why">${esc(v.reasons.join(" · "))}</div>` : "";
+    const tone = v.score >= 60 ? "hot" : v.score >= 35 ? "warm" : "cold";
     const clip = clipFor(m);
     const trimOf = (id, part) => `#/p/${encodeURIComponent(pid)}/m/${encodeURIComponent(id)}${part ? "?part=1" : ""}`;
     const join = m.merged && m.merge_mode === "join";
@@ -132,8 +144,9 @@ export async function screenRecording(ctx, pid) {
         <label class="pick"><input type="checkbox" data-pick="${esc(m.id)}"${on ? " checked" : ""}><span class="sr">Select moment ${esc(m.id)} to merge</span></label>
         ${m.merged ? `<span class="pill accent mergedpill">Merged</span>` : ""}</div>
       <div class="meta">
-        <div class="toolbar" style="gap:8px"><b class="mono">${fmt.time(m.start)}${m.merged ? ` to ${fmt.time(m.end)}` : ""}</b><span class="pill">${esc(label)}</span></div>
+        <div class="toolbar" style="gap:8px"><span class="pill score ${tone}" title="Rank ${m.rank} by how likely it is to work as a Short">#${m.rank} · ${v.score ?? "?"}</span><b class="mono">${fmt.time(m.start)}${m.merged ? ` to ${fmt.time(m.end)}` : ""}</b><span class="pill">${esc(label)}</span></div>
         ${said}
+        ${why}
         ${how}
         ${clip ? `<div class="small ell" style="color:var(--good)">Cut · <a class="mono" href="#/exports?path=${encodeURIComponent(clip.path)}">${esc(clip.name)}</a></div>` : ""}
         <div class="acts">
@@ -156,6 +169,13 @@ export async function screenRecording(ctx, pid) {
     render();
   }
 
+  ctx.root.addEventListener("click", (e) => {
+    const o = e.target.closest("[data-order]");
+    if (!o) return;
+    order = o.dataset.order;
+    try { localStorage.setItem("killclip.order", order); } catch {}
+    render();
+  });
   ctx.root.addEventListener("change", (e) => {
     const id = e.target.dataset?.pick;
     if (id === undefined) return;

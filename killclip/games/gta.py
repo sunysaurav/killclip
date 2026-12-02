@@ -17,6 +17,7 @@ uses in place of the frame loop. The events it returns carry a `label` ("gunfire
 a clip, an engine revving on its own rarely is.
 """
 import logging
+import os
 
 from .. import sound
 
@@ -34,6 +35,8 @@ DEFAULTS = {
     "dialogue": True,            # find conversations in the game's subtitles (killclip.dialogue)
     "dialogue_step": 1.0,        # one subtitle sample a second: a line stays up for two or more
     "caption_workers": 8,        # subtitle samples read at once
+    "scenes": True,              # label what is on screen every scene_step s with a local vision model
+    "scene_step": 5.0,           # (killclip.scenes; skipped when .venv-vlm or the model is missing)
     "clip_pre": 6.0,
     "clip_post": 4.0,
     "merge_gap": 8.0,
@@ -51,6 +54,13 @@ def candidates(video, cfg, info):
     the game's subtitles, which detect.moments keeps whole. The subtitles are also returned to the
     caller through cfg["_subtitles"], so a job can save them beside the project."""
     events = []
+    # the vision model reads what is on screen in its own process while sound and subtitles are read here
+    looking = None
+    if cfg.get("scenes", True):
+        import hashlib
+        from .. import paths, scenes
+        folder = os.path.join(paths.work(), "cache", "scenes", hashlib.sha1(os.path.realpath(video).encode()).hexdigest()[:12])
+        looking = scenes.start(video, info, folder, cfg.get("scene_model", scenes.DEFAULT_MODEL), cfg.get("scene_step", scenes.STEP))
     heard = sound.listen(video)
     if heard:
         found = sound.moments(heard, weights=cfg["sound_weights"], threshold=cfg["sound_threshold"],
@@ -72,4 +82,16 @@ def candidates(video, cfg, info):
         cfg["_subtitles"] = cues
         log.info("subtitles: %d lines", len(cues))
         events += dialogue.events(cues, info["duration"], cfg.get("dialogue_cfg"))
+    if looking:
+        from .. import scenes
+        labels = scenes.collect(looking)
+        cfg["_scenes"] = labels                  # detect.moments annotates every moment with them
+        events += scenes.death_events(labels)
+        # then the same model rates each conversation from its subtitles: is it funny, sharp, dramatic?
+        talk = [e for e in events if e.get("kind") == "dialogue"]
+        rated = scenes.rate([{"key": str(i), "lines": e["lines"]} for i, e in enumerate(talk)],
+                            os.path.dirname(looking["out"]), cfg.get("scene_model", scenes.DEFAULT_MODEL))
+        for i, e in enumerate(talk):
+            if str(i) in rated:
+                e["wit"], e["wit_why"] = rated[str(i)]
     return events
