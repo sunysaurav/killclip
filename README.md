@@ -72,8 +72,8 @@ killclip ui                     # opens http://127.0.0.1:8765/
 The whole pipeline in a local page, no build step and no extra dependencies:
 
 - **Library**: every recording in `~/Documents/Videos/Recordings/<Game>/`, its game, length, HDR or SDR, and status; Detect opens as a panel and runs as a job.
-- **Recording**: thumbnails of every moment found; keep or drop each one, cut the kept ones (colour as recorded by default).
-- **Trim**: a filmstrip of the moment with two handles and the detected kills marked.
+- **Recording**: thumbnails of every moment found; keep or drop each one, cut the kept ones. Everything is cut as recorded; the UI has no colour choice.
+- **Trim**: a strip of the whole recording with in and out handles that go anywhere, a zoomed strip around the clip, typed times, I and O keys, and a player that plays the recording only from in to out.
 - **Short**: a 9:16 preview with the platform's safe zones shaded, a title, the game's own captions, then render.
 - **Montage**: tick projects, pick a track, *Plan* shows the tempo and which kill lands on which beat in seconds, then render.
 - **Jobs**: one queue. A failed job shows what went wrong, how to fix it, its traceback and log, and Retry. Jobs survive a restart (`work/jobs/<id>/`).
