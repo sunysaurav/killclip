@@ -78,6 +78,10 @@ def do_detect(job, project, cfg, args):
     say(t="stage", stage="thumbs", total=len(ms))
     thumbs = os.path.join(os.getcwd(), "thumbs")
     os.makedirs(thumbs, exist_ok=True)
+    wanted = {f"m{m['id']:02d}.jpg" for m in ms}
+    for f in os.listdir(thumbs):                     # a re-detect with fewer moments leaves none behind
+        if f.endswith(".jpg") and f not in wanted:
+            os.remove(os.path.join(thumbs, f))
     vf = "scale=480:-2," + grade.filters(info, "natural") + "null"     # shrink first: the LUT is slow on 4K
     for i, m in enumerate(ms, 1):
         dst = os.path.join(thumbs, f"m{m['id']:02d}.jpg")
