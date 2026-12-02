@@ -8,10 +8,9 @@ dist/
 build/
 *.egg-info/
 
-# footage, outputs and run logs (never in the repo)
+# footage and outputs never live in the repo: they go to ~/Documents/Videos (see killclip/paths.py)
 videos/
 clips/
-logs/
 *.mp4
 *.mkv
 *.mov
@@ -28,8 +27,9 @@ calib/ocr/
 calib/test/
 tests/fixture.mp4
 
-# personal, unrelated to the tool
-channel-banner/
+# personal, unrelated to the tool (this repo is public): channel art, and each video's own scripts
+brand/
+projects/
 
 # fetched model weights and label lists
 models/
@@ -49,5 +49,5 @@ handover*.md
 # fetched for experiments only
 /private/
 
-# UI workspace (projects, proxies, jobs)
+# scratch: UI workspace (projects, jobs), caches, previews and run logs; safe to empty
 work/

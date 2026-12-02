@@ -47,14 +47,18 @@ Configs, templates and logs live in `~/.killclip/` (or the folder named by `KILL
 
 From a checkout, `bin/killclip` runs the same CLI from the local `.venv` and uses the checkout as its home.
 
+Every video goes in one place, `~/Documents/Videos` (or the folder named by `KILLCLIP_OUT`), one folder per game:
+recordings are read from `Recordings/<Game>/`, clips are written to `<Game>/Kill clips/<recording>/` and
+beat-synced montages to `<Game>/Montages/`. Scratch (the UI's projects, run logs, caches) lives in `work/`.
+
 ## Quick start
 
 ```sh
 killclip --game marvel-rivals detect match.webm               # -> events.json, events.csv
-killclip cut --edl --out clips                                # one clip per moment + clips/kills.edl
-killclip cut --fcpxml --out clips                             # + clips/kills.fcpxml, a marker per kill
-killclip cut --vertical --out shorts                          # 9:16 centre-cropped versions
-killclip beatsync --events events.json --music track.mp3 --style freeze --out montage.mp4
+killclip cut --edl                                           # one clip per moment + kills.edl, in <Game>/Kill clips/<recording>/
+killclip cut --fcpxml                                        # + kills.fcpxml, a marker per kill
+killclip cut --vertical --out shorts                         # 9:16 centre-cropped versions, to a folder of your choice
+killclip beatsync --events events.json --music track.mp3 --style freeze   # to <Game>/Montages/
 ```
 
 `--game` picks `configs/<game>.json` (`marvel-rivals`, `battlefield-6`, `battlefield-6-mp`); `KILLCLIP_GAME` and `KILLCLIP_PLAYER` set the game and name for a shell.
@@ -100,7 +104,7 @@ project to *DaVinci YRGB Color Managed*, or cut with `--grade natural` for SDR.
 | `ui` | the browser UI; `--port`, `--no-open` |
 | `frames`, `template`, `test` | calibration: dump frames with the regions drawn, cut a template, inspect one moment |
 
-Global: `--grade none|natural|vivid` (colour, see below), `-v` for debug on the console. Every run writes a full log to `logs/`.
+Global: `--grade none|natural|vivid` (colour, see below), `-v` for debug on the console. Every run writes a full log to `work/logs/`.
 
 ## Beat-synced montages
 
@@ -131,7 +135,7 @@ an hour in well under a minute.
 
 ```sh
 killclip --game gta detect session.webm --out events.json   # moments from the audio
-killclip --game gta cut --events events.json --out clips    # one clip per moment
+killclip --game gta cut --events events.json               # one clip per moment, in GTA 6/Kill clips/
 ```
 
 Scoring is **relative**, which is what makes it work. Raw tagger probabilities on game audio are

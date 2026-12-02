@@ -2,6 +2,7 @@
 import glob
 import logging
 import os
+from urllib.parse import quote
 
 from .. import beatsync, detect, encode, fonts, grade, media, ocr, panns, paths, short
 from . import jobs, store
@@ -179,7 +180,7 @@ def moment_strip(req, pid, mid):
     t1 = min(dur, (m["clip_end"] or m["end"]) + STRIP_PAD)
     out = os.path.join(store.project_dir(pid), "strips", f"m{int(mid):02d}-{t0:.1f}-{t1:.1f}.jpg")
     path, n = preview.filmstrip(p["video"], t0, t1, out)
-    return {"url": f"/media/file?path={path}", "t0": t0, "t1": t1, "frames": n,
+    return {"url": f"/media/file?path={quote(path)}", "t0": t0, "t1": t1, "frames": n,
             "frame_w": preview.STRIP_W, "moment": m}
 
 

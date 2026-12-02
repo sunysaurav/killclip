@@ -23,7 +23,7 @@ AUDIO_SUFFIXES = (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg")
 
 
 def work():
-    return os.environ.get("KILLCLIP_WORK") or os.path.join(paths.home(), "work")
+    return paths.work()
 
 
 def projects_dir():
@@ -59,7 +59,7 @@ def slug(text):
 def roots():
     """Folders the file picker may look in. Everything else is refused."""
     out = []
-    for p in (os.environ.get("KILLCLIP_VIDEOS"), os.path.join(paths.home(), "videos"),
+    for p in (os.environ.get("KILLCLIP_VIDEOS"), paths.videos(),
               os.path.expanduser("~/Movies"), os.path.expanduser("~/Downloads"), work()):
         if p and os.path.isdir(p) and p not in out:
             out.append(os.path.realpath(p))
@@ -174,12 +174,20 @@ def edit(pid, mid, patch):
     return cur
 
 
+def out_dir(pid):
+    """Where a project's clips go, with its shorts/ and montage/ inside: paths.clips_dir() for its game
+    and recording, so two projects on one recording share it."""
+    p = read_json(os.path.join(project_dir(pid), "project.json"))
+    return paths.clips_dir(p.get("game"), p.get("video") or pid)
+
+
 def artifacts(pid):
-    d = project_dir(pid)
+    d = out_dir(pid)
     out = {}
-    for kind in ("clips", "shorts", "montage"):
-        folder = os.path.join(d, kind)
-        files = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    for kind, folder in (("clips", d), ("shorts", os.path.join(d, "shorts")),
+                         ("montage", os.path.join(d, "montage"))):
+        files = sorted(f for f in os.listdir(folder)
+                       if os.path.isfile(os.path.join(folder, f))) if os.path.isdir(folder) else []
         out[kind] = [{"name": f, "path": os.path.join(folder, f),
                       "size": os.path.getsize(os.path.join(folder, f))}
                      for f in files if f.endswith(".mp4") or f.endswith(".edl")]

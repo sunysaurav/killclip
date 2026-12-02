@@ -1,7 +1,10 @@
 """Where configs, templates, logs and scratch space live.
 
 From a source checkout, the checkout itself. Installed as a package, $KILLCLIP_HOME if set, else
-~/.killclip, which holds configs/, calib/, models/ and logs/.
+~/.killclip, which holds configs/, calib/, models/ and work/ (scratch, UI projects and run logs).
+
+Video files never go in the checkout: recordings are read from, and everything made is written to,
+`videos()` (~/Documents/Videos unless $KILLCLIP_OUT says otherwise), one folder per game.
 
 `home()` is the function; `HOME` is kept as a module attribute because most of the package reads it
 that way. It is a function so a long-lived process (the web UI) can resolve it after import rather
@@ -30,6 +33,30 @@ def home():
 
 
 HOME = home()
+
+# folder names under videos(), by config name; both Battlefield configs share one
+GAME_FOLDERS = {"gta": "GTA 6", "marvel-rivals": "Marvel Rivals",
+                "battlefield-6": "Battlefield 6", "battlefield-6-mp": "Battlefield 6"}
+
+
+def work():
+    """Scratch: UI projects, jobs, caches and run logs. Safe to empty. $KILLCLIP_WORK, else work/ in home()."""
+    return os.environ.get("KILLCLIP_WORK") or os.path.join(home(), "work")
+
+
+def videos():
+    """Every video file: recordings in Recordings/<Game>/, everything made in <Game>/."""
+    return os.environ.get("KILLCLIP_OUT") or os.path.expanduser("~/Documents/Videos")
+
+
+def game_dir(game, *parts):
+    """videos()/<Game>/<parts>, e.g. game_dir("gta", "Montages") -> ~/Documents/Videos/GTA 6/Montages."""
+    return os.path.join(videos(), GAME_FOLDERS.get(game, game or "Other"), *parts)
+
+
+def clips_dir(game, video):
+    """Where everything cut from one recording goes: videos()/<Game>/Kill clips/<recording name>/."""
+    return game_dir(game, "Kill clips", os.path.splitext(os.path.basename(video))[0])
 
 
 @contextlib.contextmanager

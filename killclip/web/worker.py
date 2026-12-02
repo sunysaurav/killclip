@@ -9,18 +9,18 @@ Reads `job.json`, does the work by calling the library directly, and reports on 
     {"t":"error","message":"..."}
 
 Logging goes to stderr, which the server forwards to the browser's log pane, and to this job's own
-file under logs/ exactly as a CLI run would write one.
+file under work/logs/ exactly as a CLI run would write one.
 
 The handlers deliberately mirror the bodies of `cli.cmd_*` rather than calling them: those print to
-stdout, which is this protocol's channel, and they fall back to current-directory defaults. Here
-every path is absolute and inside the project.
+stdout, which is this protocol's channel. Here every path is absolute: the detector's files stay in the
+project folder, and every video goes to `store.out_dir()` under ~/Documents/Videos.
 """
 import json
 import os
 import sys
 import time
 
-from .. import beatsync, captions, cut, detect, games, grade, log as logmod, media, progress, short
+from .. import beatsync, captions, cut, detect, games, grade, log as logmod, media, paths, progress, short
 
 
 def say(**msg):
@@ -66,7 +66,8 @@ def do_detect(job, project, cfg, args):
 def do_cut(job, project, cfg, args):
     video = project["video"]
     info = media.probe(video)
-    out_dir = args.get("out_dir") or os.path.join(os.getcwd(), "clips")
+    from . import store
+    out_dir = args.get("out_dir") or store.out_dir(project["id"])
     os.makedirs(out_dir, exist_ok=True)
     ms = [m for m in args["moments"]]
     say(t="stage", stage="cut", total=len(ms))
@@ -105,7 +106,8 @@ def do_captions(job, project, cfg, args):
 
 
 def do_short(job, project, cfg, args):
-    out_dir = os.path.join(os.getcwd(), "shorts")
+    from . import store
+    out_dir = os.path.join(store.out_dir(project["id"]) if project else paths.videos(), "shorts")
     os.makedirs(out_dir, exist_ok=True)
     dst = args.get("out") or os.path.join(out_dir, "short.mp4")
     cues = [tuple(c) for c in args.get("cues", [])]
@@ -117,19 +119,25 @@ def do_short(job, project, cfg, args):
 
 
 def do_beatsync(job, project, cfg, args):
-    out_dir = os.path.join(os.getcwd(), "montage")
+    from . import store
+    pids = args.get("projects") or []
+    if project:                                  # one recording: beside its clips
+        out_dir = os.path.join(store.out_dir(project["id"]), "montage")
+    else:                                        # pooled recordings: the game's Montages folder
+        first = store.read_json(os.path.join(store.project_dir(pids[0]), "project.json")) if pids else {}
+        out_dir = paths.game_dir(first.get("game"), "Montages")
     os.makedirs(out_dir, exist_ok=True)
     dst = args.get("out") or os.path.join(out_dir, time.strftime("beat-montage-%Y%m%d-%H%M%S.mp4"))
     files = list(args.get("events") or [])
     # From the UI: one filtered events file per project, holding only the moments the user kept, so
     # pool() still deduplicates overlapping recordings and the project's own events.json is untouched.
-    from . import store
-    for pid in args.get("projects") or []:
+    # They are scratch, so they go in the job's folder, not next to the video.
+    for pid in pids:
         pd = store.project_dir(pid)
         ev = store.read_json(os.path.join(pd, "events.json"), {})
         keep = {str(m["id"]) for m in store.moments(pid) if m["keep"]}
         kept = [m for m in ev.get("moments", []) if str(m.get("id")) in keep]
-        path = os.path.join(out_dir, f".events-{pid}.json")
+        path = os.path.join(store.work(), "jobs", job["id"], f"events-{pid}.json")
         store.write_json(path, dict(ev, moments=kept))
         files.append(path)
         if not cfg:

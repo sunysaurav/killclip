@@ -8,11 +8,13 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import quote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TMP = tempfile.mkdtemp(prefix="killclip-web-test-")
 os.environ["KILLCLIP_WORK"] = os.path.join(TMP, "work")       # projects go here, not in the checkout
 os.environ["KILLCLIP_VIDEOS"] = os.path.join(ROOT, "tests")
+os.environ["KILLCLIP_OUT"] = os.path.join(TMP, "videos")      # and clips, not in ~/Documents/Videos
 sys.path.insert(0, ROOT)
 from PIL import Image  # noqa: E402
 
@@ -164,7 +166,7 @@ def main():
     assert abs(media.probe(clip)["duration"] - 7.0) < 0.3, media.probe(clip)["duration"]
     _, clips = call("GET", "/api/clips")
     assert os.path.realpath(clip) in [os.path.realpath(c["path"]) for c in clips], clips
-    status, part, hdr = call("GET", f"/media/file?path={clip}", headers={"Range": "bytes=0-99"}, raw=True)
+    status, part, hdr = call("GET", f"/media/file?path={quote(clip)}", headers={"Range": "bytes=0-99"}, raw=True)
     assert status == 206 and len(part) == 100 and hdr["Content-Range"].startswith("bytes 0-99/"), (status, hdr)
 
     # the montage render matches the plan it was shown

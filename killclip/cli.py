@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import sys
+import time
 
 import cv2
 import numpy as np
@@ -77,6 +78,7 @@ def cmd_cut(a, cfg):
     ev = detect.read(a.events)
     video = a.video or ev["video"]
     info = media.probe(video)
+    a.out = a.out or paths.clips_dir(a.game, video)
     os.makedirs(a.out, exist_ok=True)
     written = []
     for m in ev["moments"]:
@@ -104,6 +106,7 @@ def cmd_cut(a, cfg):
 def cmd_timeline(a, cfg):
     """kills.fcpxml for clips already cut: each kill_<id>_*.mp4 in the folder paired with its moment."""
     ev = detect.read(a.events)
+    a.clips = a.clips or paths.clips_dir(a.game, ev["video"])
     by = {m["id"]: m for m in ev["moments"]}
     items = []
     for c in sorted(glob.glob(os.path.join(a.clips, "kill_*.mp4"))):
@@ -120,9 +123,12 @@ def cmd_timeline(a, cfg):
 
 
 def cmd_montage(a, cfg):
+    if not (a.clips or a.clips_dir):
+        sys.exit("say which clips: --clips-dir <folder cut wrote> or --clips a.mp4 b.mp4")
     clips = a.clips or sorted(c for c in glob.glob(os.path.join(a.clips_dir, "kill_*.mp4")))
     if not clips:
         sys.exit("no clips found")
+    a.out = a.out or os.path.join(a.clips_dir or os.path.dirname(clips[0]), "montage.mp4")
     cut.montage(clips, a.out, a.fade)
     print(a.out)
 
@@ -130,6 +136,9 @@ def cmd_montage(a, cfg):
 def cmd_beatsync(a, cfg):
     """Montage with every kill on a beat of the music; --style picks the speed pattern and effect."""
     events = beatsync.pool(a.events)                                 # kills from every recording given
+    if not a.out:
+        a.out = paths.game_dir(a.game, "Montages", time.strftime("beat-montage-%Y%m%d-%H%M%S.mp4"))
+        os.makedirs(os.path.dirname(a.out), exist_ok=True)
     if a.video:
         events = [dict(e, video=a.video) for e in events]
     pattern = [tuple(float(v) for v in p.split(":")) for p in a.pattern.split(",")] if a.pattern else None
@@ -258,7 +267,7 @@ def main(argv=None):
                    help="colour of cut clips and montages: none (as recorded, HDR tags kept), "
                         "natural (HDR tone-mapped to SDR), vivid (tone map plus a little saturation)")
     p.add_argument("-v", "--verbose", action="store_true", help="debug detail on the console too")
-    p.add_argument("--log-dir", help="where run logs go (default: logs/ in the repo)")
+    p.add_argument("--log-dir", help="where run logs go (default: work/logs/ in the repo)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("probe", help="print resolution, fps, duration")
@@ -284,7 +293,8 @@ def main(argv=None):
 
     s = sub.add_parser("cut", help="cut one clip per moment from events.json")
     s.add_argument("--video"); s.add_argument("--events", default="events.json")
-    s.add_argument("--out", default="clips"); s.add_argument("--vertical", action="store_true")
+    s.add_argument("--out", help="default: ~/Documents/Videos/<Game>/Kill clips/<recording>/")
+    s.add_argument("--vertical", action="store_true")
     s.add_argument("--edl", action="store_true", help="also write kills.edl for DaVinci/Premiere")
     s.add_argument("--fcpxml", action="store_true",
                    help="also write kills.fcpxml: the clips on a timeline with a marker per kill "
@@ -294,19 +304,20 @@ def main(argv=None):
     s.add_argument("--post", type=float, help="seconds after the last kill (overrides the config's clip_post)")
 
     s = sub.add_parser("timeline", help="kills.fcpxml for clips already cut, a marker per kill (DaVinci Resolve)")
-    s.add_argument("--events", default="events.json"); s.add_argument("--clips", default="clips")
+    s.add_argument("--events", default="events.json")
+    s.add_argument("--clips", help="folder of cut clips; default: where cut puts them")
     s.add_argument("--out", help="default: <clips>/kills.fcpxml")
     s.add_argument("--vertical", action="store_true", help="use the _v (9:16) clips")
 
     s = sub.add_parser("montage", help="join clips with crossfades")
-    s.add_argument("--clips-dir", default="clips"); s.add_argument("--clips", nargs="*")
-    s.add_argument("--out", default="clips/montage.mp4"); s.add_argument("--fade", type=float, default=0.5)
+    s.add_argument("--clips-dir", help="folder cut wrote"); s.add_argument("--clips", nargs="*")
+    s.add_argument("--out", help="default: montage.mp4 beside the clips"); s.add_argument("--fade", type=float, default=0.5)
 
     s = sub.add_parser("beatsync", help="montage with each kill landing on a beat of a music track")
     s.add_argument("--music", required=True, help="mp3/wav/m4a; constant tempo works best")
     s.add_argument("--events", nargs="+", default=["events.json"], help="one or more events files (their recordings are pooled)")
     s.add_argument("--video", help="override the recording path stored in the events file")
-    s.add_argument("--out", default="clips/beat-montage.mp4")
+    s.add_argument("--out", help="default: ~/Documents/Videos/<Game>/Montages/beat-montage-<time>.mp4")
     s.add_argument("--style", default="slowmo", choices=list(beatsync.STYLES),
                    help="slowmo: slow into the kill, fast out; clean: hard cuts at 1x; punch: clean + zoom punch on "
                         "the kill; freeze: rush in at 2x, white flash and hold the kill frame for a beat")
