@@ -201,5 +201,6 @@ export async function screenRecording(ctx, pid) {
   ctx.on("job", (j) => { if (j.project === pid) render(); });
   ctx.on("progress", (j) => { if (j.project === pid) render(); });
   ctx.on("project", (e) => { if (e.id === pid) reload().catch(() => {}); });
+  ctx.on("resync", () => reload().catch(() => {}));
   render();
 }

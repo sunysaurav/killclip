@@ -103,6 +103,9 @@ def main():
     assert up.wait(10), "server did not start"
     events = Events()
     events.start()
+    tabs = [Events() for _ in range(5)]          # six open pages in all: every one must hear every job
+    for t in tabs:
+        t.start()
 
     # the page, its modules, and the state it boots from
     status, page = call("GET", "/")
@@ -139,6 +142,9 @@ def main():
     time.sleep(0.3)
     assert events.of("progress", job["id"]), "no progress events for the detect job"
     assert any(j["state"] == "done" for j in events.of("job", job["id"])), "no done event for the detect job"
+    deaf = [i for i, t in enumerate(tabs) if not any(j["state"] == "done" for j in t.of("job", job["id"]))]
+    assert not deaf, f"pages {deaf} of 6 never heard the detect finish"
+    assert any(p.get("id") == pid for t in tabs for k, p in t.seen if k == "project"), "no project event"
 
     # the library lists the input folder's recordings with their project
     _, lib = call("GET", "/api/library")

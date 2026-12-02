@@ -198,5 +198,6 @@ export async function screenLibrary(ctx) {
   ctx.on("job", renderTable);
   ctx.on("progress", renderTable);
   ctx.on("project", () => rescan().catch(() => {}));
+  ctx.on("resync", () => rescan().catch(() => {}));
   renderTable();
 }

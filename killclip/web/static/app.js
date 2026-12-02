@@ -135,6 +135,18 @@ function listen() {
     emit("project", data);
   });
   es.onerror = () => {};   // EventSource reconnects on its own
+  // After a reconnect (the server restarted, or the Mac slept) events may have been missed: read the
+  // state again and let the screen refresh its data. Screens listen for "resync"; the route is kept,
+  // so nothing unsaved (a trim in progress) is lost.
+  let connected = false;
+  es.onopen = async () => {
+    if (connected) {
+      await refreshState().catch(() => {});
+      renderSide();
+      emit("resync", {});
+    }
+    connected = true;
+  };
 }
 
 on("state", renderSide);

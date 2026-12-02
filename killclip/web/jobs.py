@@ -93,10 +93,18 @@ class Registry:
 
     # ---- subscribers -----------------------------------------------------------------------
     def subscribe(self):
+        """A queue of events for one open page. Every page gets one, for as long as it is connected:
+        an earlier cap of four silently starved older tabs, which stayed connected but never heard
+        another event (a restart's reconnects alone could fill it)."""
         q = queue.Queue(maxsize=500)
         with self.lock:
-            self.subscribers = self.subscribers[-3:] + [q]   # a few tabs at most
+            self.subscribers.append(q)
         return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            if q in self.subscribers:
+                self.subscribers.remove(q)
 
     def _emit(self, kind, payload):
         with self.lock:

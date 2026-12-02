@@ -127,10 +127,11 @@ export async function screenExports(ctx, q) {
   ctx.q("#reveal-root").onclick = () => ctx.api.post("/api/reveal", { path: data.output })
     .catch((e) => toast({ title: "Could not reveal", detail: errText(e), kind: "failed" }));
   // a finished job may have written a file: pick it up without moving the user
-  ctx.on("job", async (j) => {
-    if (j.state !== "done") return;
+  const refetch = async () => {
     try { data = await ctx.api.get("/api/exports"); renderFilters(); renderTiles(); } catch {}
-  });
+  };
+  ctx.on("job", (j) => { if (j.state === "done") refetch(); });
+  ctx.on("resync", refetch);
   renderAll();
   ctx.q(".tile.sel")?.scrollIntoView({ block: "nearest" });
 }

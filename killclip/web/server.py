@@ -147,8 +147,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(buf)
                 left -= len(buf)
 
-    def sse(self, subscribe):
-        """Hold the connection open and write events as they arrive. No Content-Length by design."""
+    def sse(self, subscribe, unsubscribe=None):
+        """Hold the connection open and write events as they arrive. No Content-Length by design.
+        A closed tab is noticed at the next write (a ping every 15 s at most) and unsubscribed."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -168,6 +169,8 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
+            if unsubscribe:
+                unsubscribe(q)
             self.close_connection = True
 
     # ---- dispatch --------------------------------------------------------------------------
@@ -214,6 +217,9 @@ class Handler(BaseHTTPRequestHandler):
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
+    # socketserver's default listen backlog is 5. A browser opens six connections at once (Trim's tiles,
+    # several tabs' event streams), and on macOS an overflowing backlog resets the extra ones.
+    request_queue_size = 128
 
 
 def serve(router, host="127.0.0.1", port=8765, on_start=None):

@@ -177,6 +177,7 @@ export async function screenJobs(ctx, q) {
 
   ctx.on("job", (j) => { renderList(); if (j.id === selected) loadDetail(); });
   ctx.on("progress", renderList);
+  ctx.on("resync", () => { renderList(); loadDetail(); });
   ctx.on("log", ({ id, line }) => {
     if (id !== selected || !detail?.log) return;
     detail.log.push(line);

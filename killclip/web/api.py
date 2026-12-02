@@ -240,7 +240,7 @@ def clear_jobs(req):
 
 @api.get("/api/events")
 def events(req):
-    req.handler.sse(jobs.registry.subscribe)
+    req.handler.sse(jobs.registry.subscribe, jobs.registry.unsubscribe)
     return True
 
 
