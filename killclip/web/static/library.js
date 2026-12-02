@@ -149,7 +149,7 @@ export async function screenLibrary(ctx) {
       const blocked = g?.needs_sound && !sound;
       ctx.q("#d-go").disabled = blocked;
       ctx.q("#d-msg").textContent = blocked
-        ? "GTA finds moments by sound, which needs torch, and it is not installed here: run .venv/bin/pip install 'killclip[sound]', then reload this page." : "";
+        ? "GTA finds moments by sound, which needs torch, and it is not installed here: run .venv/bin/pip install 'torch>=2.2', then reload this page." : "";
     };
     syncPlayer();
     ctx.q("#d-game").onchange = syncPlayer;

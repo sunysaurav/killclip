@@ -223,7 +223,7 @@ def cmd_doctor(a, cfg):
          ", ".join(sorted(os.path.splitext(f)[0] for f in os.listdir(os.path.join(hm, "configs")))
                    if os.path.isdir(os.path.join(hm, "configs")) else ["none found"]))
     line("sound (GTA)", True, "torch present" if panns.available() else
-         "no torch: --game gta needs pip install 'killclip[sound]'")
+         "no torch: --game gta needs PyTorch: pip install 'torch>=2.2' into this Python")
     if panns.available():
         w = panns.weights_path()
         line("sound weights", True, f"{w} ({'cached' if os.path.exists(w) else 'downloads on first use'})")

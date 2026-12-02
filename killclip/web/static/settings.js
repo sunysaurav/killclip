@@ -52,7 +52,7 @@ export async function screenSettings(ctx) {
             <dl class="facts">
               <dt class="mono">ffmpeg</dt><dd>${caps.ffmpeg ? `<span style="color:var(--good)">${esc(caps.ffmpeg)}</span> · encoder ${esc(caps.encoder || "none")}` : `<span style="color:var(--bad)">missing</span>: brew install ffmpeg`}</dd>
               <dt class="mono">tesseract</dt><dd>${caps.ocr ? `<span style="color:var(--good)">ok</span> · kill feed names and game captions` : `<span style="color:var(--bad)">missing</span>: brew install tesseract`}</dd>
-              <dt class="mono">torch</dt><dd>${caps.sound ? `<span style="color:var(--good)">ok</span> · GTA sound detection` : `<span style="color:var(--warn)">not installed</span>: GTA needs it; .venv/bin/pip install 'killclip[sound]'`}</dd>
+              <dt class="mono">torch</dt><dd>${caps.sound ? `<span style="color:var(--good)">ok</span> · GTA sound detection` : `<span style="color:var(--warn)">not installed</span>: GTA needs it; .venv/bin/pip install 'torch>=2.2'`}</dd>
             </dl>
             ${caps.trouble?.length ? `<div class="small" style="color:var(--warn)">${caps.trouble.map(esc).join("<br>")}</div>` : ""}
           </section>

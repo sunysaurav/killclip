@@ -43,7 +43,7 @@ HINTS = (
      "A file this job reads is missing. If the recording moved, put it back in Recordings/<Game>/ "
      "(or create the project again from the Library), then Retry."),
     (("torch", "panns", "killclip[sound]"),
-     "Sound detection needs the sound extra: run .venv/bin/pip install 'killclip[sound]', then Retry."),
+     "Sound detection (GTA) needs PyTorch: run .venv/bin/pip install 'torch>=2.2', then Retry."),
     (("tesseract", "OcrError"), "Reading names needs tesseract: run brew install tesseract, then Retry."),
     (("Interrupted",), "The server stopped while this job ran. Press Retry to run it again."),
     (("name_template is not set",),

@@ -15,7 +15,8 @@ already carries, so neither torchlibrosa nor librosa is needed, and the training
 (SpecAugment, mixup, dropout) are gone. Layer names are upstream's, so the published checkpoint
 loads unchanged. The weights are Zenodo record 3987831 (CC BY 4.0), fetched on first use.
 
-torch is an optional dependency: install with `pip install killclip[sound]`.
+torch is an optional dependency: `pip install 'torch>=2.2'` into the Python that runs killclip
+(the `sound` extra when killclip itself is pip-installed).
 """
 import csv
 import hashlib
@@ -139,7 +140,7 @@ def load():
     try:
         import torch
     except ImportError:
-        raise SystemExit("sound detection needs PyTorch: pip install 'killclip[sound]'")
+        raise SystemExit("sound detection needs PyTorch: pip install 'torch>=2.2' into this Python")
     p = weights_path()
     if not os.path.exists(p):
         _fetch(WEIGHTS_URL, p, WEIGHTS_MD5)

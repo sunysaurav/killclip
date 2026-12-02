@@ -147,7 +147,7 @@ Each sound is measured against its own usual level in that recording, with a flo
 session cannot promote its loudest footstep. `sound_threshold` (default 0.3) is how strong a sound
 must be to start a moment, and `sound_weights` says how much each kind means.
 
-Needs PyTorch, which the core does not: `pip install 'killclip[sound]'`. The tagger is PANNs
+Needs PyTorch, which the core does not: from a checkout, `.venv/bin/pip install 'torch>=2.2'`; when killclip is pip-installed, its `sound` extra. (`pip install 'killclip[sound]'` on its own would look for a package of that name on PyPI, which is not this one.) The tagger is PANNs
 MobileNetV1 (Kong et al., MIT); its weights (23 MB, Zenodo record 3987831, CC BY 4.0) and the
 AudioSet label list download on first use.
 
