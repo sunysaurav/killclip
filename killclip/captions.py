@@ -23,6 +23,7 @@ from . import media, ocr, progress
 log = logging.getLogger("killclip.captions")
 
 THRESHOLDS = (180, 200, 215)
+THRESHOLDS_HDR = (120, 135, 150)   # PQ-encoded frames: caption white sits near 160, not 255
 MIN_WORD_CONF = 55
 MIN_LINE_CONF = 60
 SAME = 0.6          # two readings this similar are the same caption
@@ -79,6 +80,7 @@ def _similar(a, b):
 def read(video, region, step=0.5, calib_height=None):
     """[(t, text, confidence)] sampled across the whole clip."""
     info = media.probe(video)
+    thresholds = THRESHOLDS_HDR if info.get("hdr") else THRESHOLDS
     out = []
     # stop short of the final frame: seeking past it returns nothing to decode
     for t in np.arange(0.0, max(0.0, info["duration"] - 1.0 / max(info["fps"], 1)), step):
@@ -88,7 +90,7 @@ def read(video, region, step=0.5, calib_height=None):
         except Exception as e:
             log.debug("no frame at %.2fs: %s", t, e)
             continue
-        best = max(((_clean(t), c) for t, c in (_ocr(img, thr) for thr in THRESHOLDS)),
+        best = max(((_clean(t), c) for t, c in (_ocr(img, thr) for thr in thresholds)),
                    key=lambda r: (len(r[0]) > 3, r[1]))
         if best[0] and best[1] >= MIN_LINE_CONF and _plausible(best[0], best[1]):
             out.append((float(t), best[0], best[1]))
