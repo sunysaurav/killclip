@@ -255,6 +255,35 @@ def main():
     dead = fresh.get("20260101-000000-detect-dead")
     assert dead["state"] == "failed" and "Interrupted" in dead["error"] and "Retry" in dead["hint"], dead
 
+    # merge: ticking moments 1 and 3 makes one clip from the first to the last, taking 2 (between) along
+    assert call("POST", f"/api/projects/{pid}/merge", {"ids": [1]})[0] == 400          # one is not a merge
+    call("PUT", f"/api/projects/{pid}/moments/1", {"keep": False})                     # Split must bring this back
+    status, mg = call("POST", f"/api/projects/{pid}/merge", {"ids": [1, 3]})
+    assert status == 200, mg
+    m = mg["moment"]
+    assert len(mg["moments"]) == 1 and m["id"] == 1 and m["members"] == [1, 2, 3] and m["merged"], m
+    assert (m["clip_start"], m["clip_end"], m["kills"], m["keep"]) == (8.0, 49.0, 4, True), m
+    assert m["kill_times"] == [12.0, 27.5, 28.4, 45.0] and store.kept_ids(pid) == {"1", "2", "3"}, m
+    _, tr = call("GET", f"/api/projects/{pid}/moments/1/trim")
+    assert tr["detected"] == {"clip_start": 7.0, "clip_end": 49.0}, tr["detected"]
+    # trimming the merge is the merge's own; moment 1's earlier trim is kept for Split
+    call("PUT", f"/api/projects/{pid}/moments/1", {"clip_start": 9.0, "clip_end": 47.0})
+    m = store.moments(pid)[0]
+    assert (m["clip_start"], m["clip_end"]) == (9.0, 47.0), m
+    job = run_job("cut", pid, {"moments": [m], "fcpxml": True})
+    merged_clip = job["result"]["clips"][0]
+    assert os.path.basename(merged_clip) == "kill_01_00012s_x4.mp4", merged_clip
+    assert abs(media.probe(merged_clip)["duration"] - 38.0) < 0.3
+    assert open(job["result"]["timeline"]).read().count("<marker ") == 4      # every member's kills
+    _, tr = call("GET", f"/api/projects/{pid}/moments/1/trim")
+    assert tr["clip"] == merged_clip, tr["clip"]                                # the merge's own cut, not moment 1's
+    status, sp = call("POST", f"/api/projects/{pid}/moments/1/split")
+    assert status == 200 and [x["id"] for x in sp["moments"]] == [1, 2, 3], sp
+    back = {x["id"]: x for x in sp["moments"]}
+    assert (back[1]["clip_start"], back[1]["clip_end"], back[1]["keep"], back[2]["keep"]) == (8.0, 15.0, False, False), back
+    call("PUT", f"/api/projects/{pid}/moments/1", {"keep": True})
+    assert call("POST", f"/api/projects/{pid}/moments/1/split")[0] == 400
+
     # a queued job can be cancelled before it starts
     status, a = call("POST", "/api/jobs", {"kind": "detect", "project": pid, "args": {}})
     status, b = call("POST", "/api/jobs", {"kind": "detect", "project": pid, "args": {}})

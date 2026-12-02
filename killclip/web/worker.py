@@ -94,7 +94,9 @@ def do_cut(job, project, cfg, args):
         timeline = os.path.join(out_dir, "kills.fcpxml")
         # the page sends moments without their kill events; the markers come from events.json
         found = {m["id"]: m.get("events", []) for m in detect.read(os.path.join(os.getcwd(), "events.json"))["moments"]}
-        full = [dict(m, events=m.get("events") or found.get(m["id"], [])) for m in ms]
+        # a merged moment carries the kills of every member
+        full = [dict(m, events=m.get("events") or [e for x in m.get("members") or [m["id"]] for e in found.get(x, [])])
+                for m in ms]
         cut.write_fcpxml(timeline, list(zip(written, full)), os.path.splitext(os.path.basename(video))[0])
         say(t="artifact", kind="timeline", path=timeline)
     if args.get("edl"):
@@ -144,7 +146,7 @@ def do_beatsync(job, project, cfg, args):
     for pid in pids:
         pd = store.project_dir(pid)
         ev = store.read_json(os.path.join(pd, "events.json"), {})
-        keep = {str(m["id"]) for m in store.moments(pid) if m["keep"]}
+        keep = store.kept_ids(pid)
         kept = [m for m in ev.get("moments", []) if str(m.get("id")) in keep]
         path = os.path.join(store.work(), "jobs", job["id"], f"events-{pid}.json")
         store.write_json(path, dict(ev, moments=kept))

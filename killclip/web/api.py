@@ -170,6 +170,26 @@ def edit_moment(req, pid, mid):
     return store.edit(pid, mid, req.body)
 
 
+@api.post("/api/projects/:pid/merge")
+def merge_moments(req, pid):
+    """Several moments of one mission into one clip: from the first picked to the last, with every
+    moment in between."""
+    _project(pid)
+    try:
+        return {"moment": store.merge(pid, req.body.get("ids") or []), "moments": store.moments(pid)}
+    except ValueError as e:
+        raise HttpError(400, str(e))
+
+
+@api.post("/api/projects/:pid/moments/:mid/split")
+def split_moment(req, pid, mid):
+    _project(pid)
+    try:
+        return {"moments": store.split(pid, mid)}
+    except ValueError as e:
+        raise HttpError(400, str(e))
+
+
 @api.post("/api/jobs")
 def submit(req):
     b = req.body
@@ -248,15 +268,12 @@ def moment_trim(req, pid, mid):
     m = next((m for m in ms if str(m["id"]) == str(mid)), None)
     if not m:
         raise HttpError(404, f"no moment {mid}")
-    ev = store.read_json(os.path.join(store.project_dir(pid), "events.json"), {})
-    found = next((x for x in ev.get("moments", []) if str(x.get("id")) == str(mid)), {})
     info = p.get("info") or media.probe(p["video"])
-    clip = next((c["path"] for c in store.artifacts(pid).get("clips", [])
-                 if c["name"].startswith(f"kill_{int(mid):02d}_") and c["name"].endswith(".mp4")), None)
+    name = f"kill_{int(m['id']):02d}_{int(m['start']):05d}s_x{m.get('kills', 1)}.mp4"     # as worker.do_cut names it
+    clip = next((c["path"] for c in store.artifacts(pid).get("clips", []) if c["name"] == name), None)
     return {"project": {"id": pid, "name": p["name"], "game": p["game"]}, "moment": m,
             "moments": [{k: x[k] for k in ("id", "clip_start", "clip_end", "keep", "kill_times")} for x in ms],
-            "detected": {"clip_start": found.get("clip_start", m["clip_start"]),
-                         "clip_end": found.get("clip_end", m["clip_end"])},
+            "detected": m["detected"],
             "video": p["video"], "video_exists": os.path.exists(p["video"]),
             "duration": info["duration"], "fps": info.get("fps"), "hdr": info.get("hdr"),
             "out_dir": store.out_dir(pid), "clip": clip}
@@ -303,7 +320,7 @@ def _kept_events(pid):
     """The kill events of a project's kept moments, each tagged with its recording."""
     p = _project(pid)
     ev = store.read_json(os.path.join(store.project_dir(pid), "events.json"), {})
-    keep = {str(m["id"]) for m in store.moments(pid) if m["keep"]}
+    keep = store.kept_ids(pid)
     return [dict(e, video=p["video"]) for m in ev.get("moments", []) if str(m.get("id")) in keep
             for e in m.get("events", [])]
 

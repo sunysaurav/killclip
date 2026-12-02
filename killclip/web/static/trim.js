@@ -26,7 +26,7 @@ export async function screenTrim(ctx, pid, mid) {
   const q = ctx.q, m = d.moment, dur = d.duration, video = d.video;
   const kills = d.moments.flatMap((x) => x.kill_times || []).filter((t) => t != null);
   const label = m.labels?.length ? m.labels.join(", ") : `${m.kills} kill${m.kills === 1 ? "" : "s"}`;
-  const clipName = `kill_${String(m.id).padStart(2, "0")}_${String(Math.floor(m.start)).padStart(5, "0")}s_x${m.kills || 1}.mp4`;
+  const clipName = `kill_${String(m.id).padStart(2, "0")}_${String(Math.floor(m.start)).padStart(5, "0")}s_x${m.kills ?? 1}.mp4`;
   let tIn = m.clip_start, tOut = m.clip_end;
   let saved = [tIn, tOut];
   let zoom = [0, dur];
