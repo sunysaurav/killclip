@@ -34,6 +34,33 @@ def home():
 
 HOME = home()
 
+
+def bundled():
+    """The configs/ and calib/ shipped inside an installed package (pyproject.toml); None in a checkout."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_bundled")
+    return p if os.path.isdir(p) else None
+
+
+def seed_home():
+    """Copy the bundled configs and templates into home() on first run, plus any a newer version adds.
+
+    A file already there is never overwritten: it may be the user's own edit (their name, a template
+    cut from their footage). Returns how many files were copied."""
+    src = bundled()
+    if not src:
+        return 0
+    n = 0
+    for dirpath, _, files in os.walk(src):
+        for f in files:
+            dst = os.path.join(home(), os.path.relpath(os.path.join(dirpath, f), src))
+            if not os.path.exists(dst):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(os.path.join(dirpath, f), dst)
+                n += 1
+    if n:
+        log.info("copied %d bundled config and template files to %s", n, home())
+    return n
+
 # folder names under videos(), by config name; both Battlefield configs share one
 GAME_FOLDERS = {"gta": "GTA 6", "marvel-rivals": "Marvel Rivals",
                 "battlefield-6": "Battlefield 6", "battlefield-6-mp": "Battlefield 6"}

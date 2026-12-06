@@ -3,7 +3,7 @@
 // longer own. Every lookup goes through ctx.q, scoped to this screen. Trim is in trim.js.
 import { errText, esc, fmt, state, toast, waitForJob } from "./core.js";
 
-// ---- Short: title, captions, a phone-shaped preview (replaced by Build in Resolve in Step 2) ----
+// ---- Short: title, captions, a phone-shaped preview ----
 export async function screenShort(ctx, clipFromUrl) {
   const clips = await ctx.api.get("/api/clips");
   if (!ctx.alive()) return;
@@ -17,7 +17,7 @@ export async function screenShort(ctx, clipFromUrl) {
   let cues = [];
   ctx.root.innerHTML = `
     <header class="head"><div class="titles"><h1>Short</h1>
-      <div class="dim">The current composer. Step 2 replaces it with Build in Resolve.</div></div></header>
+      <div class="dim">A 9:16 vertical with a title and the game's own captions, ready to post.</div></div></header>
     <div class="composer">
       <div class="pane">
         <h2>Short</h2>

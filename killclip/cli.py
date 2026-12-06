@@ -227,6 +227,9 @@ def cmd_doctor(a, cfg):
     if panns.available():
         w = panns.weights_path()
         line("sound weights", True, f"{w} ({'cached' if os.path.exists(w) else 'downloads on first use'})")
+    from . import scenes
+    line("vision (GTA)", True, "Gemma 4 ready: scene labels and dialogue ratings" if scenes.available() else
+         "optional, not set up (Apple Silicon only: run install.sh with --vision)")
     print("  " + ("everything the tool needs is present" if ok else "fix the FAIL lines above"))
     return 0 if ok else 1
 
@@ -364,9 +367,13 @@ def main(argv=None):
     if getattr(a, "encoder", None):
         os.environ["KILLCLIP_ENCODER"] = a.encoder
     logfile = logmod.setup(a.verbose, a.log_dir)
+    paths.seed_home()                 # installed: the bundled game configs and templates, on first run
     path = a.config or detect.config_path(a.game)
     if not os.path.exists(path):
-        sys.exit(f"no config at {path}; copy configs/marvel-rivals.json there and edit it (KILLCLIP_HOME sets the folder)")
+        have = sorted(os.path.splitext(f)[0] for f in os.listdir(os.path.dirname(path))) \
+            if os.path.isdir(os.path.dirname(path)) else []
+        sys.exit(f"no config at {path}. Games with a config: {', '.join(have) or 'none'} "
+                 "(KILLCLIP_HOME sets the folder)")
     cfg = detect.load_config(path, a.game)
     log.info("%s | game %s | player %r | log %s", a.cmd, a.game, cfg["player_name"], os.path.relpath(logfile))
     globals()["cmd_" + a.cmd.replace("-", "_")](a, cfg)
